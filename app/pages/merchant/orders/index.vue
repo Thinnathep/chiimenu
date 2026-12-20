@@ -133,6 +133,32 @@ const fetchOrders = async () => {
   }
 }
 
+// 1-Click Confirm Order Action (Pending -> Confirmed)
+const confirmOrder = async (order: any) => {
+  updatingId.value = order.id
+  try {
+    const { error } = await (client as any)
+      .from('orders')
+      .update({ status: 'confirmed' })
+      .eq('id', order.id)
+
+    if (error) {
+      const swal = useAlert()
+      swal.fire({
+        title: 'Error',
+        text: 'Error confirming order: ' + error.message,
+        icon: 'error'
+      })
+    } else {
+      order.status = 'confirmed'
+    }
+  } catch (err: any) {
+    console.error('Failed to confirm order:', err)
+  } finally {
+    updatingId.value = null
+  }
+}
+
 // 1-Click Complete Order Action
 const completeOrder = async (order: any) => {
   updatingId.value = order.id
@@ -637,6 +663,19 @@ const printReceipt = () => {
 
           <button 
             type="button"
+            @click="activeStatus = 'confirmed'"
+            class="px-3.5 py-1.5 rounded-xl border transition-all flex items-center gap-1.5 shrink-0"
+            :class="activeStatus === 'confirmed' ? 'bg-sky-600 text-white border-sky-600 font-semibold shadow-2xs' : 'bg-muted/30 text-muted-foreground hover:text-foreground border-border/80'"
+          >
+            <ChefHat class="w-3.5 h-3.5" />
+            <span>{{ $t('order_status_confirmed') }}</span>
+            <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="activeStatus === 'confirmed' ? 'bg-white/20 text-white' : 'bg-sky-100 dark:bg-sky-950 text-sky-600 dark:text-sky-400'">
+              {{ statusCounts.confirmed }}
+            </span>
+          </button>
+
+          <button 
+            type="button"
             @click="activeStatus = 'completed'"
             class="px-3.5 py-1.5 rounded-xl border transition-all flex items-center gap-1.5 shrink-0"
             :class="activeStatus === 'completed' ? 'bg-emerald-600 text-white border-emerald-600 font-semibold shadow-2xs' : 'bg-muted/30 text-muted-foreground hover:text-foreground border-border/80'"
@@ -719,7 +758,8 @@ const printReceipt = () => {
         <div 
           class="p-4 border-b flex justify-between items-center"
           :class="{
-            'bg-amber-500/10': !order.status || order.status === 'pending' || order.status === 'confirmed' || order.status === 'paid',
+            'bg-amber-500/10': !order.status || order.status === 'pending',
+            'bg-sky-500/10': order.status === 'confirmed' || order.status === 'paid',
             'bg-emerald-500/10': order.status === 'completed',
             'bg-rose-500/10': order.status === 'cancelled'
           }"
@@ -733,11 +773,19 @@ const printReceipt = () => {
           <!-- Status Badge -->
           <div class="flex items-center gap-1.5">
             <span 
-              v-if="!order.status || order.status === 'pending' || order.status === 'confirmed' || order.status === 'paid'"
+              v-if="!order.status || order.status === 'pending'"
               class="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-amber-500 text-white inline-flex items-center gap-1 shadow-2xs"
             >
               <Clock class="w-3 h-3" />
               <span>{{ $t('order_status_pending') }}</span>
+            </span>
+
+            <span 
+              v-else-if="order.status === 'confirmed' || order.status === 'paid'"
+              class="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-sky-600 text-white inline-flex items-center gap-1 shadow-2xs"
+            >
+              <ChefHat class="w-3 h-3" />
+              <span>{{ $t('order_status_confirmed') }}</span>
             </span>
 
             <span 
@@ -836,7 +884,18 @@ const printReceipt = () => {
 
         <!-- 1-Click Action Buttons Footer -->
         <div class="p-3 border-t bg-card flex gap-2">
-          
+          <!-- Confirm Button (Pending -> Confirmed) -->
+          <button
+            v-if="!order.status || order.status === 'pending'"
+            type="button"
+            @click="confirmOrder(order)"
+            :disabled="updatingId === order.id"
+            class="py-2 px-3 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-semibold transition-all inline-flex items-center justify-center gap-1 shadow-xs disabled:opacity-50"
+          >
+            <ChefHat class="w-3.5 h-3.5" />
+            <span>{{ $t('order_btn_confirm') }}</span>
+          </button>
+
           <!-- Direct Complete Button (Single Click) -->
           <button
             v-if="order.status !== 'completed' && order.status !== 'cancelled'"
@@ -932,10 +991,16 @@ const printReceipt = () => {
               <!-- Status Badge -->
               <td class="py-3 px-4 text-center whitespace-nowrap">
                 <span 
-                  v-if="!order.status || order.status === 'pending' || order.status === 'confirmed' || order.status === 'paid'"
+                  v-if="!order.status || order.status === 'pending'"
                   class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500 text-white"
                 >
                   {{ $t('order_status_pending') }}
+                </span>
+                <span 
+                  v-else-if="order.status === 'confirmed' || order.status === 'paid'"
+                  class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-sky-600 text-white"
+                >
+                  {{ $t('order_status_confirmed') }}
                 </span>
                 <span 
                   v-else-if="order.status === 'completed'"

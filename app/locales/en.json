@@ -661,5 +661,11 @@
   "nav_section_menu": "Menu & Dishes",
   "nav_section_analytics": "Analytics & BI",
   "nav_section_settings": "Settings & Plan",
-  "nav_section_admin": "Administration"
+  "nav_section_admin": "Administration",
+  "loading": "Loading...",
+  "menu_item_create_title": "Add New Menu Item",
+  "order_col_total": "Total",
+  "order_col_status": "Status",
+  "order_col_actions": "Actions",
+  "settings_error_generic": "Failed to save settings. Please try again."
 }

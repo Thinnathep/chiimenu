@@ -68,8 +68,13 @@ const securityGateRef = ref<any>(null)
 const isSecurityUnlocked = ref(false)
 
 // Active Top-Level Navigation Tab
-const activeAdminTab = ref<'stores' | 'backoffice' | 'qr_studio' | 'logs'>('stores')
+const activeAdminTab = ref<'stores' | 'backoffice' | 'qr_studio' | 'usage' | 'logs'>('stores')
 const activeTargetStoreId = ref<string>('')
+
+// Usage & Quota Monitor State
+const usageData = ref<any>(null)
+const usageLoading = ref(false)
+const usageError = ref('')
 
 // Stores State
 const stores = ref<any[]>([])
@@ -134,9 +139,24 @@ const fetchLogs = async () => {
   }
 }
 
+const fetchUsage = async () => {
+  usageLoading.value = true
+  usageError.value = ''
+  try {
+    const { data: sessionRes } = await client.auth.getSession()
+    const token = sessionRes?.session?.access_token
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
+    usageData.value = await $fetch('/api/admin/usage', { headers })
+  } catch (err: any) {
+    usageError.value = err?.data?.message || err?.message || 'ไม่สามารถโหลดข้อมูลโควตาระบบได้'
+  } finally {
+    usageLoading.value = false
+  }
+}
+
 const refreshData = async () => {
   refreshing.value = true
-  await Promise.all([fetchStores(), fetchLogs()])
+  await Promise.all([fetchStores(), fetchLogs(), fetchUsage()])
   refreshing.value = false
   useToast().success('อัปเดตข้อมูลล่าสุดเรียบร้อยแล้ว')
 }
@@ -145,6 +165,7 @@ onMounted(() => {
   initTheme()
   fetchStores()
   fetchLogs()
+  fetchUsage()
 })
 
 // Helpers for dates & remaining time
@@ -639,12 +660,22 @@ const handleLogout = async () => {
           </button>
 
           <button 
+            @click="activeAdminTab = 'usage'; if (!usageData) fetchUsage()"
+            class="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer"
+            :class="activeAdminTab === 'usage' ? 'bg-[#E8572E] text-white shadow-lg shadow-[#E8572E]/25' : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-white/5'"
+          >
+            <TrendingUp class="w-4 h-4" />
+            <span>4. โควตา & โหลดระบบ</span>
+            <span v-if="usageData?.economics?.warnings?.length" class="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500 text-white font-mono">{{ usageData.economics.warnings.length }}</span>
+          </button>
+
+          <button 
             @click="activeAdminTab = 'logs'"
             class="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ml-auto"
             :class="activeAdminTab === 'logs' ? 'bg-[#E8572E] text-white shadow-lg shadow-[#E8572E]/25' : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-white/5'"
           >
             <FileText class="w-4 h-4" />
-            <span>4. Audit Trail Logs</span>
+            <span>5. Audit Trail Logs</span>
             <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-black/20 dark:bg-black/40 font-mono">{{ logs.length }}</span>
           </button>
         </nav>
@@ -921,7 +952,142 @@ const handleLogout = async () => {
         </div>
 
         <!-- ========================================================================= -->
-        <!-- TAB 4: AUDIT TRAIL & LOGS                                                 -->
+        <!-- TAB 4: USAGE, QUOTA & CAPACITY MONITOR                                    -->
+        <!-- ========================================================================= -->
+        <div v-else-if="activeAdminTab === 'usage'" class="space-y-6">
+          <div class="p-6 rounded-2xl bg-white dark:bg-[#132525] border border-gray-200 dark:border-[#1B4B4A] shadow-sm space-y-5 transition-colors">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 class="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                  <TrendingUp class="w-4 h-4 text-[#E8572E]" />
+                  <span>มอนิเตอร์ปริมาณการใช้งาน โควตา และจุดคุ้มทุน (0% GP Guard)</span>
+                </h3>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  ติดตามยอด LINE Push รายเดือน (ตัดวงจรกลางอัตโนมัติที่ 250/300), โหลดฐานข้อมูล และเกณฑ์อัปเกรด Supabase Pro
+                </p>
+              </div>
+              <button
+                @click="fetchUsage"
+                :disabled="usageLoading"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gray-100 dark:bg-white/10 text-xs font-bold text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-white/20 cursor-pointer self-start sm:self-auto"
+              >
+                <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': usageLoading }" />
+                <span>{{ usageLoading ? 'กำลังโหลด...' : 'อัปเดตตัวเลข' }}</span>
+              </button>
+            </div>
+
+            <div v-if="usageError" class="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+              {{ usageError }}
+            </div>
+
+            <template v-if="usageData">
+              <!-- Capacity Warnings -->
+              <div v-if="usageData.economics?.warnings?.length" class="space-y-2">
+                <div
+                  v-for="(w, idx) in usageData.economics.warnings"
+                  :key="idx"
+                  class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700/60 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2"
+                >
+                  <AlertTriangle class="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                  <span>{{ w }}</span>
+                </div>
+              </div>
+
+              <!-- KPI Row -->
+              <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="p-4 rounded-xl bg-gray-50 dark:bg-black/30 border border-gray-200 dark:border-white/10 space-y-2">
+                  <div class="text-[11px] font-bold text-gray-500 dark:text-gray-400">LINE กลางเดือนนี้ (ตัดที่ {{ usageData.line.centralCap }})</div>
+                  <div class="text-xl font-extrabold font-mono text-gray-900 dark:text-white">
+                    {{ usageData.line.centralUsed }} <span class="text-xs font-normal text-gray-500">/ {{ usageData.line.freeLimit }}</span>
+                  </div>
+                  <div class="w-full h-2 rounded-full bg-gray-200 dark:bg-white/10 overflow-hidden">
+                    <div
+                      class="h-full rounded-full transition-all"
+                      :class="usageData.line.centralPct >= 80 ? 'bg-rose-500' : usageData.line.centralPct >= 50 ? 'bg-amber-500' : 'bg-emerald-500'"
+                      :style="{ width: usageData.line.centralPct + '%' }"
+                    />
+                  </div>
+                  <div class="text-[11px] text-gray-500 dark:text-gray-400">
+                    BYO LINE ยิงไป {{ usageData.line.byoUsed }} ครั้ง ({{ usageData.line.byoStoresCount }} ร้านใช้ Token เอง)
+                  </div>
+                </div>
+
+                <div class="p-4 rounded-xl bg-gray-50 dark:bg-black/30 border border-gray-200 dark:border-white/10 space-y-1">
+                  <div class="text-[11px] font-bold text-gray-500 dark:text-gray-400">ออเดอร์เดือนนี้ / เรียกพนักงาน</div>
+                  <div class="text-xl font-extrabold font-mono text-gray-900 dark:text-white">
+                    {{ usageData.orders.thisMonth }} <span class="text-xs font-normal text-gray-500">ออเดอร์</span>
+                  </div>
+                  <div class="text-[11px] text-gray-500 dark:text-gray-400">
+                    เรียกบริการ: {{ usageData.orders.serviceCallsThisMonth }} ครั้ง · สะสม {{ usageData.orders.total }} ออเดอร์
+                  </div>
+                </div>
+
+                <div class="p-4 rounded-xl bg-gray-50 dark:bg-black/30 border border-gray-200 dark:border-white/10 space-y-1">
+                  <div class="text-[11px] font-bold text-gray-500 dark:text-gray-400">ร้านจ่ายเงิน vs จุดคุ้มทุน Pro</div>
+                  <div class="text-xl font-extrabold font-mono text-gray-900 dark:text-white">
+                    {{ usageData.db.payingStores }} <span class="text-xs font-normal text-gray-500">/ {{ usageData.economics.breakEvenStores }} ร้าน</span>
+                  </div>
+                  <div class="text-[11px] text-gray-500 dark:text-gray-400">
+                    ประมาณการรายรับ ฿{{ usageData.economics.estimatedMonthlyRevenueBaht.toLocaleString() }} (Pro ~฿{{ usageData.economics.proInfraCostBaht.toLocaleString() }}/ด.)
+                  </div>
+                </div>
+
+                <div class="p-4 rounded-xl bg-gray-50 dark:bg-black/30 border border-gray-200 dark:border-white/10 space-y-1">
+                  <div class="text-[11px] font-bold text-gray-500 dark:text-gray-400">แถวข้อมูล & Error (24 ชม.)</div>
+                  <div class="text-xl font-extrabold font-mono" :class="usageData.db.errors24h > 0 ? 'text-rose-500' : 'text-emerald-500'">
+                    {{ usageData.db.errors24h }} <span class="text-xs font-normal text-gray-500">errors</span>
+                  </div>
+                  <div class="text-[11px] text-gray-500 dark:text-gray-400">
+                    เมนู {{ usageData.db.menuItemsTotal }} · Logs {{ usageData.db.usageLogsTotal }} · Rate {{ usageData.db.rateLimitsTotal }}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Top Stores Table -->
+              <div class="space-y-2">
+                <h4 class="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                  ร้านที่มียอดออเดอร์สูงสุดเดือนนี้ (Top 10)
+                </h4>
+                <div class="overflow-x-auto rounded-xl border border-gray-200 dark:border-white/10">
+                  <table class="w-full text-left text-xs text-gray-700 dark:text-gray-300">
+                    <thead class="bg-gray-50 dark:bg-black/40 text-gray-500 dark:text-gray-400 text-[11px] uppercase font-bold border-b border-gray-200 dark:border-white/10">
+                      <tr>
+                        <th class="p-3">ร้านค้า</th>
+                        <th class="p-3">ออเดอร์เดือนนี้</th>
+                        <th class="p-3">โหมด LINE Push</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100 dark:divide-white/5">
+                      <tr v-if="!usageData.orders.topStores.length">
+                        <td colspan="3" class="p-6 text-center text-gray-400">ยังไม่มีออเดอร์ในเดือนนี้</td>
+                      </tr>
+                      <tr v-for="st in usageData.orders.topStores" :key="st.storeId">
+                        <td class="p-3 font-semibold text-gray-900 dark:text-white">
+                          {{ st.storeName }} <span class="text-[11px] font-mono text-gray-400">({{ st.slug }})</span>
+                        </td>
+                        <td class="p-3 font-mono font-bold">{{ st.ordersThisMonth }}</td>
+                        <td class="p-3">
+                          <span v-if="st.hasByoLine" class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
+                            BYO LINE OA (ต้นทุนร้าน)
+                          </span>
+                          <span v-else-if="st.hasLineConnected" class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                            LINE กลาง (มีตัวตัดวงจร)
+                          </span>
+                          <span v-else class="px-2 py-0.5 rounded-full bg-gray-100 dark:bg-white/10 text-gray-500 text-[10px]">
+                            หน้าจอเว็บเท่านั้น
+                          </span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <!-- ========================================================================= -->
+        <!-- TAB 5: AUDIT TRAIL & LOGS                                                 -->
         <!-- ========================================================================= -->
         <div v-else-if="activeAdminTab === 'logs'" class="p-6 rounded-2xl bg-white dark:bg-[#132525] border border-gray-200 dark:border-[#1B4B4A] shadow-sm space-y-4 transition-colors">
           <div class="flex items-center justify-between">

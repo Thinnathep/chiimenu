@@ -273,8 +273,15 @@ const deleteItem = async () => {
 
   deleting.value = true
   try {
-    const { error } = await (client as any).from('menu_items').delete().eq('id', itemId)
-    if (error) throw error
+    const { error } = await (client as any)
+      .from('menu_items')
+      .update({ is_available: false, deleted_at: new Date().toISOString() })
+      .eq('id', itemId)
+    if (error) {
+      // Fallback if migration 46 deleted_at is not yet applied
+      const retry = await (client as any).from('menu_items').update({ is_available: false }).eq('id', itemId)
+      if (retry.error) throw retry.error
+    }
     useToast().success(`ลบเมนู "${form.value.name_th}" เรียบร้อยแล้ว`)
     router.push('/merchant/menu')
   } catch (err: any) {
@@ -504,7 +511,7 @@ const deleteItem = async () => {
               </span>
             </label>
             <span v-if="form.is_spicy" class="text-xs font-semibold text-rose-600">
-              ระดับ {{ form.spicy_level }} / 5
+              ระดับ {{ form.spicy_level || 1 }} / 4
             </span>
           </div>
 
@@ -513,7 +520,7 @@ const deleteItem = async () => {
               v-model="form.spicy_level" 
               type="range" 
               min="1" 
-              max="5" 
+              max="4" 
               step="1" 
               class="w-full max-w-xs accent-rose-600"
             />

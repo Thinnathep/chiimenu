@@ -121,6 +121,7 @@ onMounted(async () => {
         address_zh: store.value.address_zh || '',
         line_user_id: store.value.line_user_id || ''
       }
+      await fetchByoLineStatus()
     }
   } catch (e: any) {
     if (e.code !== 'PGRST116') {
@@ -260,6 +261,82 @@ const translateStoreInfo = async () => {
 
 const showManualLineId = ref(false)
 const isSavingLine = ref(false)
+
+// BYO LINE OA Channel Access Token (optional per-store secret)
+const showByoLineBox = ref(false)
+const byoLineConfigured = ref(false)
+const byoLineLast4 = ref<string | null>(null)
+const byoLineTokenInput = ref('')
+const isSavingByoToken = ref(false)
+
+const getAuthHeaders = async (): Promise<Record<string, string>> => {
+  const { data } = await client.auth.getSession()
+  const token = data?.session?.access_token
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+const fetchByoLineStatus = async () => {
+  if (!store.value?.id) return
+  try {
+    const headers = await getAuthHeaders()
+    const res: any = await $fetch('/api/merchant/line-token', {
+      query: { storeId: store.value.id },
+      headers
+    })
+    byoLineConfigured.value = Boolean(res?.configured)
+    byoLineLast4.value = res?.last4 || null
+  } catch {
+    // Non-fatal
+  }
+}
+
+const saveByoLineToken = async () => {
+  if (!store.value?.id) return
+  const token = byoLineTokenInput.value.trim()
+  if (token.length < 30) {
+    useToast().error('กรุณาวาง Channel Access Token (Long-lived) จาก LINE Developers')
+    return
+  }
+  isSavingByoToken.value = true
+  try {
+    const headers = await getAuthHeaders()
+    const res: any = await $fetch('/api/merchant/line-token', {
+      method: 'POST',
+      headers,
+      body: { storeId: store.value.id, action: 'save', channelAccessToken: token }
+    })
+    byoLineConfigured.value = Boolean(res?.configured)
+    byoLineLast4.value = res?.last4 || null
+    byoLineTokenInput.value = ''
+    showByoLineBox.value = false
+    useToast().success('บันทึก LINE OA Token ของร้านเรียบร้อยแล้ว (ใช้โควตาฟรี 300 ข้อความ/เดือนของร้านเอง)')
+  } catch (err: any) {
+    useToast().error(err?.data?.message || 'ไม่สามารถบันทึก Token ได้')
+  } finally {
+    isSavingByoToken.value = false
+  }
+}
+
+const clearByoLineToken = async () => {
+  if (!store.value?.id) return
+  if (!confirm('ต้องการยกเลิกการใช้ LINE OA Token ของร้านเอง และกลับไปใช้โควตาส่วนกลางใช่หรือไม่?')) return
+  isSavingByoToken.value = true
+  try {
+    const headers = await getAuthHeaders()
+    await $fetch('/api/merchant/line-token', {
+      method: 'POST',
+      headers,
+      body: { storeId: store.value.id, action: 'clear' }
+    })
+    byoLineConfigured.value = false
+    byoLineLast4.value = null
+    useToast().success('ยกเลิก LINE OA Token ของร้านเรียบร้อยแล้ว')
+  } catch (err: any) {
+    useToast().error(err?.data?.message || 'ไม่สามารถยกเลิก Token ได้')
+  } finally {
+    isSavingByoToken.value = false
+  }
+}
 
 // Save specific LINE User ID to DB
 const saveLineId = async () => {
@@ -1102,6 +1179,65 @@ const submitForm = async () => {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- Optional BYO LINE OA Channel Access Token -->
+        <div class="p-4 sm:p-5 rounded-2xl bg-muted/30 border border-border/80 space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div class="space-y-0.5">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 class="text-xs font-bold text-foreground">ใช้ LINE OA ของร้านเอง (BYO Token · แนะนำสำหรับร้านขายดี)</h3>
+                <span
+                  v-if="byoLineConfigured"
+                  class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold"
+                >
+                  เชื่อมต่อแล้ว (••••{{ byoLineLast4 }})
+                </span>
+                <span v-else class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium">
+                  ยังไม่ตั้งค่า (ใช้โควตากลาง)
+                </span>
+              </div>
+              <p class="text-[11px] text-muted-foreground leading-relaxed">
+                เชื่อมต่อ Channel Access Token จาก LINE OA ของร้านคุณเอง รับสิทธิ์ส่งแจ้งเตือนฟรี 300 ข้อความ/เดือนแยกเฉพาะร้าน ไม่ต้องแชร์โควตาส่วนกลาง (Token ถูกเก็บในตารางส่วนตัวฝั่งเซิร์ฟเวอร์เท่านั้น)
+              </p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                @click="showByoLineBox = !showByoLineBox"
+                class="px-3 py-1.5 text-xs font-bold rounded-xl bg-background border hover:bg-muted transition-colors"
+              >
+                {{ showByoLineBox ? 'ซ่อน' : (byoLineConfigured ? 'เปลี่ยน Token' : 'ตั้งค่า Token') }}
+              </button>
+              <button
+                v-if="byoLineConfigured"
+                type="button"
+                @click="clearByoLineToken"
+                :disabled="isSavingByoToken"
+                class="px-3 py-1.5 text-xs font-bold rounded-xl text-rose-600 hover:bg-rose-50 transition-colors"
+              >
+                ยกเลิก
+              </button>
+            </div>
+          </div>
+
+          <div v-if="showByoLineBox" class="pt-3 border-t flex flex-col sm:flex-row items-center gap-2">
+            <input
+              v-model="byoLineTokenInput"
+              type="password"
+              autocomplete="off"
+              placeholder="วาง Channel Access Token (Long-lived) จาก LINE Developers..."
+              class="flex-1 w-full px-3 py-2 bg-background border rounded-xl font-mono text-xs text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-hidden"
+            />
+            <button
+              type="button"
+              @click="saveByoLineToken"
+              :disabled="isSavingByoToken"
+              class="w-full sm:w-auto px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded-xl text-xs transition-all shrink-0"
+            >
+              {{ isSavingByoToken ? 'กำลังบันทึก...' : 'บันทึก Token' }}
+            </button>
           </div>
         </div>
 

@@ -661,5 +661,11 @@
   "nav_section_menu": "菜品目录",
   "nav_section_analytics": "数据报表",
   "nav_section_settings": "系统设置",
-  "nav_section_admin": "管理权限"
+  "nav_section_admin": "管理权限",
+  "loading": "加载中...",
+  "menu_item_create_title": "添加新菜品",
+  "order_col_total": "合计",
+  "order_col_status": "状态",
+  "order_col_actions": "操作",
+  "settings_error_generic": "保存失败，请重试"
 }

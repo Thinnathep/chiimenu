@@ -47,7 +47,8 @@ const newGroup = ref({
   name_th: '',
   name_en: '',
   name_zh: '',
-  is_required: false
+  is_required: false,
+  is_multiple: false
 })
 const isTranslatingGroup = ref(false)
 const addingGroup = ref(false)
@@ -59,7 +60,8 @@ const editGroupForm = ref({
   name_th: '',
   name_en: '',
   name_zh: '',
-  is_required: false
+  is_required: false,
+  is_multiple: false
 })
 const isUpdatingGroup = ref(false)
 
@@ -127,14 +129,19 @@ const fetchGroups = async () => {
   }
 
   if (data) {
-    (data as any[]).forEach(group => {
+    const activeGroups = (data as any[]).filter(g => !g.deleted_at && g.is_active !== false)
+    activeGroups.forEach(group => {
       if (group.customization_options) {
-        group.customization_options.sort((a: any, b: any) => (a.sort_order || 0) - (b.sort_order || 0))
+        group.customization_options = group.customization_options
+          .filter((o: any) => !o.deleted_at && o.is_active !== false)
+          .sort((a: any, b: any) => (a.sort_order || 0) - (b.sort_order || 0))
       }
     })
+    groups.value = activeGroups
+    return
   }
-  
-  groups.value = data || []
+
+  groups.value = []
 }
 
 // === Accordion Toggle Helpers (Default: Collapsed for Clean Screen) ===
@@ -159,7 +166,7 @@ const collapseAllGroups = () => {
 }
 
 const isGroupCollapsed = (groupId: string): boolean => {
-  return collapsedGroups.value[groupId] !== false
+  return collapsedGroups.value[groupId] === true
 }
 
 // === AI Translation Helper ===
@@ -206,18 +213,29 @@ const addGroup = async () => {
     await translateNewGroup()
   }
   
-  const { error } = await (client as any).from('customization_groups').insert({
+  let { error } = await (client as any).from('customization_groups').insert({
     store_id: store.value.id,
     name_th: newGroup.value.name_th.trim(),
     name_en: newGroup.value.name_en?.trim() || null,
     name_zh: newGroup.value.name_zh?.trim() || null,
-    is_required: newGroup.value.is_required
+    is_required: newGroup.value.is_required,
+    is_multiple: newGroup.value.is_multiple
   })
+  if (error && String(error.message || '').includes('is_multiple')) {
+    const fallback = await (client as any).from('customization_groups').insert({
+      store_id: store.value.id,
+      name_th: newGroup.value.name_th.trim(),
+      name_en: newGroup.value.name_en?.trim() || null,
+      name_zh: newGroup.value.name_zh?.trim() || null,
+      is_required: newGroup.value.is_required
+    })
+    error = fallback.error
+  }
   
   addingGroup.value = false
   if (!error) {
     swal.fire({ title: 'เพิ่มกลุ่มสำเร็จ!', icon: 'success', timer: 1200, showConfirmButton: false })
-    newGroup.value = { name_th: '', name_en: '', name_zh: '', is_required: false }
+    newGroup.value = { name_th: '', name_en: '', name_zh: '', is_required: false, is_multiple: false }
     await fetchGroups()
   } else {
     swal.fire({ title: 'เกิดข้อผิดพลาด', text: error.message || 'ไม่สามารถเพิ่มกลุ่มตัวเลือกได้', icon: 'error' })
@@ -231,7 +249,8 @@ const openEditGroup = (group: any) => {
     name_th: group.name_th || '',
     name_en: group.name_en || '',
     name_zh: group.name_zh || '',
-    is_required: !!group.is_required
+    is_required: !!group.is_required,
+    is_multiple: !!group.is_multiple
   }
 }
 
@@ -239,15 +258,29 @@ const updateGroup = async () => {
   if (!editGroupForm.value.name_th.trim() || !editGroupForm.value.id) return
   isUpdatingGroup.value = true
 
-  const { error } = await (client as any)
+  let { error } = await (client as any)
     .from('customization_groups')
     .update({
       name_th: editGroupForm.value.name_th.trim(),
       name_en: editGroupForm.value.name_en?.trim() || null,
       name_zh: editGroupForm.value.name_zh?.trim() || null,
-      is_required: editGroupForm.value.is_required
+      is_required: editGroupForm.value.is_required,
+      is_multiple: editGroupForm.value.is_multiple
     })
     .eq('id', editGroupForm.value.id)
+
+  if (error && String(error.message || '').includes('is_multiple')) {
+    const fallback = await (client as any)
+      .from('customization_groups')
+      .update({
+        name_th: editGroupForm.value.name_th.trim(),
+        name_en: editGroupForm.value.name_en?.trim() || null,
+        name_zh: editGroupForm.value.name_zh?.trim() || null,
+        is_required: editGroupForm.value.is_required
+      })
+      .eq('id', editGroupForm.value.id)
+    error = fallback.error
+  }
 
   isUpdatingGroup.value = false
   if (!error) {
@@ -272,7 +305,15 @@ const deleteGroup = async (group: any) => {
   })
   if (!result.isConfirmed) return
 
-  const { error } = await (client as any).from('customization_groups').delete().eq('id', group.id)
+  let { error } = await (client as any)
+    .from('customization_groups')
+    .update({ is_active: false, deleted_at: new Date().toISOString() })
+    .eq('id', group.id)
+  if (error) {
+    // Fallback before migration 46 is executed
+    const fallback = await (client as any).from('customization_groups').delete().eq('id', group.id)
+    error = fallback.error
+  }
   if (!error) {
     swal.fire({ title: 'ลบสำเร็จ!', icon: 'success', timer: 1200, showConfirmButton: false })
     await fetchGroups()
@@ -363,7 +404,14 @@ const deleteOption = async (opt: any) => {
   })
   if (!result.isConfirmed) return
 
-  const { error } = await (client as any).from('customization_options').delete().eq('id', opt.id)
+  let { error } = await (client as any)
+    .from('customization_options')
+    .update({ is_active: false, deleted_at: new Date().toISOString() })
+    .eq('id', opt.id)
+  if (error) {
+    const fallback = await (client as any).from('customization_options').delete().eq('id', opt.id)
+    error = fallback.error
+  }
   if (!error) {
     swal.fire({ title: 'ลบสำเร็จ!', icon: 'success', timer: 1000, showConfirmButton: false })
     await fetchGroups()
@@ -653,16 +701,28 @@ const formatPrice = (price: any) => {
         </div>
 
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input 
-              v-model="newGroup.is_required" 
-              type="checkbox" 
-              class="w-4 h-4 rounded text-primary focus:ring-primary"
-            />
-            <span class="text-xs font-bold text-foreground">
-              จำเป็นต้องเลือก (Required - ลูกค้าต้องเลือกก่อนกดสั่งอาหาร)
-            </span>
-          </label>
+          <div class="flex flex-col sm:flex-row sm:items-center gap-4">
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input 
+                v-model="newGroup.is_required" 
+                type="checkbox" 
+                class="w-4 h-4 rounded text-primary focus:ring-primary"
+              />
+              <span class="text-xs font-bold text-foreground">
+                จำเป็นต้องเลือก (Required)
+              </span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input 
+                v-model="newGroup.is_multiple" 
+                type="checkbox" 
+                class="w-4 h-4 rounded text-primary focus:ring-primary"
+              />
+              <span class="text-xs font-bold text-foreground">
+                เลือกได้หลายข้อ (Multi-select ท็อปปิ้ง)
+              </span>
+            </label>
+          </div>
 
           <button 
             type="submit" 
@@ -934,6 +994,10 @@ const formatPrice = (price: any) => {
           <label class="flex items-center gap-2 pt-1 cursor-pointer">
             <input v-model="editGroupForm.is_required" type="checkbox" class="w-4 h-4 rounded text-primary" />
             <span class="text-xs font-bold text-foreground">จำเป็นต้องเลือก (Required)</span>
+          </label>
+          <label class="flex items-center gap-2 pt-1 cursor-pointer">
+            <input v-model="editGroupForm.is_multiple" type="checkbox" class="w-4 h-4 rounded text-primary" />
+            <span class="text-xs font-bold text-foreground">เลือกได้หลายข้อ (Multi-select ท็อปปิ้ง)</span>
           </label>
 
           <div class="flex justify-end gap-2 pt-3">

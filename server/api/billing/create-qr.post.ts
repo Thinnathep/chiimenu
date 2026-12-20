@@ -1,6 +1,12 @@
-import { serverSupabaseServiceRole, serverSupabaseClient, serverSupabaseUser } from '#supabase/server'
-import { createClient } from '@supabase/supabase-js'
 import { generatePromptPayPayload } from '../../utils/promptpay'
+import {
+  resolveRuntimeSecret,
+  resolveServerSupabase,
+  resolveAuthenticatedUser,
+  verifyThreeLayerAdmin,
+  toSatang,
+  fromSatang
+} from '../../utils/runtimeEnv'
 
 const SUBSCRIPTION_PACKAGES: Record<string, { id: string; name: string; days: number; standard: number; firstTime: number }> = {
   '14d': {
@@ -28,51 +34,7 @@ const SUBSCRIPTION_PACKAGES: Record<string, { id: string; name: string; days: nu
 
 export default defineEventHandler(async (event) => {
   try {
-    const config = useRuntimeConfig(event)
-    const cfEnv = (event.context as any)?.cloudflare?.env || {}
-
-    const rawUrl = (config.public as any)?.supabaseUrl || 
-                   (config.public as any)?.supabase?.url || 
-                   cfEnv.SUPABASE_URL || 
-                   cfEnv.NUXT_PUBLIC_SUPABASE_URL || 
-                   process.env.SUPABASE_URL || 
-                   process.env.NUXT_PUBLIC_SUPABASE_URL || 
-                   'https://qfvcevwskxfluscqclpq.supabase.co'
-
-    const secretKey = (config as any)?.supabaseServiceKey || 
-                      (config as any)?.supabase?.secretKey || 
-                      cfEnv.SUPABASE_SERVICE_KEY || 
-                      cfEnv.NUXT_SUPABASE_SERVICE_KEY || 
-                      cfEnv.NUXT_SUPABASE_SECRET_KEY || 
-                      process.env.SUPABASE_SERVICE_KEY || 
-                      process.env.NUXT_SUPABASE_SECRET_KEY || 
-                      process.env.SUPABASE_SECRET_KEY || 
-                      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFmdmNldndza3hmbHVzY3FjbHBxIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4NjM0OTU5MiwiZXhwIjoyMTAxOTI1NTkyfQ.gaotBZ4hqZnKg9MYJbnuGeZJSb9OYnXt-SWwOjwLpxk'
-
-    const anonKey = (config.public as any)?.supabaseKey || 
-                    (config.public as any)?.supabase?.key || 
-                    cfEnv.SUPABASE_KEY || 
-                    cfEnv.NUXT_PUBLIC_SUPABASE_KEY || 
-                    process.env.SUPABASE_KEY || 
-                    process.env.NUXT_PUBLIC_SUPABASE_KEY || 
-                    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFmdmNldndza3hmbHVzY3FjbHBxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYzNDk1OTIsImV4cCI6MjEwMTkyNTU5Mn0.CPq8O4IS7XNPRCOg6k0l5q_1LlGX5ioUDFv5Z0O_5SQ'
-
-    let supabase: any
-    if (secretKey && rawUrl) {
-      supabase = createClient(String(rawUrl), String(secretKey), {
-        auth: { persistSession: false, autoRefreshToken: false }
-      })
-    } else if (rawUrl && anonKey) {
-      supabase = createClient(String(rawUrl), String(anonKey), {
-        auth: { persistSession: false, autoRefreshToken: false }
-      })
-    } else {
-      try {
-        supabase = await serverSupabaseServiceRole(event)
-      } catch {
-        supabase = await serverSupabaseClient(event)
-      }
-    }
+    const { supabase, rawUrl, secretKey, anonKey } = await resolveServerSupabase(event)
 
     if (!supabase) {
       throw createError({
@@ -118,33 +80,8 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 2. Validate current user (allow if user owns store or is admin)
-    let user: any = null
-    try {
-      user = await serverSupabaseUser(event)
-    } catch {
-      // If auth session not in cookie, check header
-    }
-
-    const authHeader = getHeader(event, 'authorization')
-    if (!user && authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.replace('Bearer ', '').trim()
-      if (token && rawUrl) {
-        // Try with service role or anon key
-        const keyToUse = secretKey || anonKey
-        if (keyToUse) {
-          try {
-            const tokenClient = createClient(String(rawUrl), String(keyToUse))
-            const { data: userData } = await tokenClient.auth.getUser(token)
-            if (userData?.user) {
-              user = userData.user
-            }
-          } catch {
-            // Ignore token check error
-          }
-        }
-      }
-    }
+    // 2. Validate current user (allow if user owns store or passes strict 3-layer admin guard)
+    const user = await resolveAuthenticatedUser(event, rawUrl, secretKey || anonKey)
 
     if (!user) {
       throw createError({
@@ -155,26 +92,8 @@ export default defineEventHandler(async (event) => {
     }
 
     if (store.owner_id !== user.id) {
-      // Verify if user is admin
-      const adminEmails = ((config.public as any)?.adminEmails || cfEnv.ADMIN_EMAILS || process.env.ADMIN_EMAILS || '')
-        .split(',')
-        .map((e: string) => e.trim().toLowerCase())
-        .filter(Boolean)
-
-      const isEmailAdmin = user.email ? adminEmails.includes(user.email.toLowerCase()) : false
-      let isDbAdmin = false
-      try {
-        const { data: adminRecord } = await supabase
-          .from('admins')
-          .select('id')
-          .eq('id', user.id)
-          .maybeSingle()
-        if (adminRecord?.id) isDbAdmin = true
-      } catch {
-        // Ignore
-      }
-
-      if (!isEmailAdmin && !isDbAdmin) {
+      const isAdmin = await verifyThreeLayerAdmin(event, supabase, user)
+      if (!isAdmin) {
         throw createError({
           statusCode: 403,
           statusMessage: 'Forbidden',
@@ -183,30 +102,41 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    // 3. Determine authoritative pricing
+    // 3. Determine authoritative pricing in Integer Satang (zero hardcoded personal PromptPay fallback)
     const isPromo = !store.has_used_first_time_promo
-    const amount = isPromo ? pkg.firstTime : pkg.standard
-    let promptpayId = String((config as any).promptpayId || cfEnv.PROMPTPAY_ID || process.env.PROMPTPAY_ID || '0962386554').trim()
+    const standardSatang = toSatang(pkg.standard)
+    const firstTimeSatang = toSatang(pkg.firstTime)
+    const amountSatang = isPromo ? firstTimeSatang : standardSatang
+    const amount = fromSatang(amountSatang)
+    const discountAmount = isPromo ? fromSatang(standardSatang - firstTimeSatang) : 0
+
+    const promptpayId = resolveRuntimeSecret(event, 'promptpayId', ['PROMPTPAY_ID', 'NUXT_PROMPTPAY_ID', 'NUXT_PUBLIC_PROMPTPAY_ID'])
     const cleanId = promptpayId.replace(/[^0-9]/g, '')
-    if (cleanId.length < 9) {
-      promptpayId = '0962386554'
+    if (!promptpayId || cleanId.length < 10) {
+      throw createError({
+        statusCode: 500,
+        statusMessage: 'PromptPay Configuration Missing',
+        message: 'ระบบยังไม่ได้ตั้งค่าหมายเลข PromptPay รับชำระเงิน (Missing PROMPTPAY_ID)'
+      })
     }
-    const accountName = String((config as any).promptpayAccountName || cfEnv.PROMPTPAY_ACCOUNT_NAME || process.env.PROMPTPAY_ACCOUNT_NAME || 'ChiiMenu').trim()
+
+    const accountName = resolveRuntimeSecret(
+      event,
+      'promptpayAccountName',
+      ['PROMPTPAY_ACCOUNT_NAME', 'NUXT_PROMPTPAY_ACCOUNT_NAME', 'NUXT_PUBLIC_PROMPTPAY_ACCOUNT_NAME'],
+      'ChiiMenu'
+    )
 
     // 4. Generate PromptPay EMVCo Payload
     const payload = generatePromptPayPayload(promptpayId, amount)
 
-    // 5. QR code image DataURL will be rendered client-side by the browser
-    // to ensure 100% reliability on Cloudflare Workers without Node native module dependencies.
-    const qrDataUrl = ''
-
     return {
       success: true,
-      qrDataUrl,
+      qrDataUrl: '',
       payload,
       amount,
       standardAmount: pkg.standard,
-      discountAmount: isPromo ? (pkg.standard - pkg.firstTime) : 0,
+      discountAmount,
       isPromo,
       package: {
         id: pkg.id,

@@ -1,30 +1,9 @@
-import { serverSupabaseUser } from '#supabase/server'
-import { createClient } from '@supabase/supabase-js'
+import { resolveRuntimeSecret, resolveServerSupabase, resolveAuthenticatedUser } from '../utils/runtimeEnv'
 
 export default defineEventHandler(async (event) => {
   // 🛡️ Security Guard: Require authenticated merchant/admin to prevent AI quota exhaustion
-  let user: any = null
-  try {
-    user = await serverSupabaseUser(event)
-  } catch {}
-
-  const config = useRuntimeConfig(event)
-  const rawUrl = (config.public as any)?.supabaseUrl || (config.public as any)?.supabase?.url || process.env.SUPABASE_URL || process.env.NUXT_PUBLIC_SUPABASE_URL || ''
-  const rawKey = (config.public as any)?.supabaseKey || (config.public as any)?.supabase?.key || process.env.SUPABASE_KEY || process.env.NUXT_PUBLIC_SUPABASE_KEY || ''
-  
-  if (!user) {
-    const authHeader = getHeader(event, 'authorization')
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.replace('Bearer ', '').trim()
-      if (token && rawUrl && rawKey) {
-        const tokenClient = createClient(String(rawUrl), String(rawKey))
-        try {
-          const { data: userData } = await tokenClient.auth.getUser(token)
-          if (userData?.user) user = userData.user
-        } catch {}
-      }
-    }
-  }
+  const { rawUrl, secretKey, anonKey } = await resolveServerSupabase(event)
+  const user = await resolveAuthenticatedUser(event, rawUrl, secretKey || anonKey)
 
   if (!user) {
     throw createError({
@@ -34,7 +13,10 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  if (!config.cloudflareAccountId || !config.cloudflareApiToken) {
+  const cfAccountId = resolveRuntimeSecret(event, 'cloudflareAccountId', ['CLOUDFLARE_ACCOUNT_ID', 'NUXT_CLOUDFLARE_ACCOUNT_ID'])
+  const cfApiToken = resolveRuntimeSecret(event, 'cloudflareApiToken', ['CLOUDFLARE_API_TOKEN', 'NUXT_CLOUDFLARE_API_TOKEN'])
+
+  if (!cfAccountId || !cfApiToken) {
     throw createError({
       statusCode: 500,
       message: 'Cloudflare AI configuration is missing.'
@@ -52,7 +34,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const model = '@cf/meta/llama-3.1-8b-instruct'
-  const url = `https://api.cloudflare.com/client/v4/accounts/${config.cloudflareAccountId}/ai/run/${model}`
+  const url = `https://api.cloudflare.com/client/v4/accounts/${cfAccountId}/ai/run/${model}`
 
   const isStore = type === 'store' || address_th !== undefined
 
@@ -86,7 +68,7 @@ Desc: ${description_th || ''}`
       const response = await fetch(url, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${config.cloudflareApiToken}`,
+          'Authorization': `Bearer ${cfApiToken}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({

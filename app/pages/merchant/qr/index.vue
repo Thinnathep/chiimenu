@@ -19,6 +19,7 @@ const { store, fetchStore } = useCurrentStore()
 const qrCodes = ref<any[]>([])
 
 const newQrLabel = ref('')
+const newTableIdentifier = ref('')
 
 onMounted(async () => {
   // Determine the correct Base URL dynamically
@@ -60,12 +61,14 @@ const fetchQrCodes = async () => {
     .select('*')
     .eq('store_id', store.value.id)
     .order('created_at', { ascending: false })
-    
+  const activeRows = (data || []).filter((q: any) => !q.deleted_at)
+
   // Generate Data URLs for display in parallel
-  if (data && data.length > 0) {
+  if (activeRows.length > 0) {
     await Promise.all(
-      (data as any[]).map(async (qr) => {
-        const url = `${baseUrl.value}/m/${qr.short_code}`
+      activeRows.map(async (qr: any) => {
+        const tableParam = qr.table_identifier ? `?t=${encodeURIComponent(qr.table_identifier)}` : ''
+        const url = `${baseUrl.value}/m/${qr.short_code}${tableParam}`
         qr.dataUrl = await QRCode.toDataURL(url, {
           width: 300,
           margin: 2,
@@ -76,7 +79,7 @@ const fetchQrCodes = async () => {
         })
       })
     )
-    qrCodes.value = data
+    qrCodes.value = activeRows
   } else {
     qrCodes.value = []
   }
@@ -98,10 +101,14 @@ const createQrCode = async () => {
   // Generate a unique 6-character short code
   let shortCode = generateRandomString(6)
   
+  const labelText = newQrLabel.value.trim() || (useNuxtApp().$i18n.t('qr_default_label') as string)
+  const tableIdText = newTableIdentifier.value.trim() || newQrLabel.value.trim() || null
+
   // Basic collision check (in production, should be handled by DB unique constraint + retry)
   const { error } = await (client as any).from('qr_codes').insert({
     store_id: store.value.id,
-    label: newQrLabel.value || useNuxtApp().$i18n.t('qr_default_label'),
+    label: labelText,
+    table_identifier: tableIdText,
     short_code: shortCode,
     is_active: true
   })
@@ -110,6 +117,7 @@ const createQrCode = async () => {
   
   if (!error) {
     newQrLabel.value = ''
+    newTableIdentifier.value = ''
     useToast().success('สร้าง QR Code ประจำโต๊ะสำเร็จ!')
     await fetchQrCodes()
   } else {
@@ -139,7 +147,13 @@ const deleteQr = async (id: string) => {
 
   if (!result.isConfirmed) return
 
-  await (client as any).from('qr_codes').delete().eq('id', id)
+  const { error: softErr } = await (client as any)
+    .from('qr_codes')
+    .update({ is_active: false, deleted_at: new Date().toISOString() })
+    .eq('id', id)
+  if (softErr) {
+    await (client as any).from('qr_codes').update({ is_active: false }).eq('id', id)
+  }
   useToast().success('ลบ QR Code เรียบร้อยแล้ว')
   await fetchQrCodes()
 }
@@ -151,6 +165,39 @@ const downloadQr = (qr: any) => {
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
+}
+
+const escHtml = (s: string) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string))
+
+// Self-service: download every active table QR as a ZIP of PNGs
+const downloadAllZip = async () => {
+  const rows = qrCodes.value.filter((q: any) => q.is_active && q.dataUrl)
+  if (!rows.length) return
+  const JSZip = (await import('jszip')).default
+  const zip = new JSZip()
+  rows.forEach((q: any, i: number) => {
+    const name = String(q.label || q.short_code).replace(/[\\/:*?"<>|]/g, '_')
+    zip.file(`${i + 1}-${name}.png`, q.dataUrl.split(',')[1], { base64: true })
+  })
+  const blob = await zip.generateAsync({ type: 'blob' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `ChiiMenu-QR-${store.value?.name || 'store'}.zip`
+  a.click()
+  URL.revokeObjectURL(a.href)
+}
+
+// Self-service: printable table standees (one per A5-ish card)
+const printStandees = () => {
+  const rows = qrCodes.value.filter((q: any) => q.is_active && q.dataUrl)
+  if (!rows.length) return
+  const w = window.open('', '_blank')
+  if (!w) { useToast().warning('กรุณาอนุญาต Pop-up เพื่อพิมพ์'); return }
+  const cards = rows.map((q: any) => `<div class="c"><h2>${escHtml(store.value?.name || '')}</h2><img src="${q.dataUrl}"><p class="t">${escHtml(q.label || q.table_identifier || '')}</p><p>สแกนเพื่อสั่งอาหาร · Scan to order · 扫码点餐</p></div>`).join('')
+  w.document.write(`<!doctype html><meta charset="utf-8"><title>QR</title><style>body{font-family:sans-serif;margin:0}.c{width:50%;float:left;box-sizing:border-box;padding:24px;text-align:center;border:1px dashed #bbb;page-break-inside:avoid;height:48vh}img{width:220px}.t{font-size:28px;font-weight:700;margin:4px 0}p{margin:2px 0;color:#444;font-size:13px}</style>${cards}`)
+  w.document.close()
+  w.focus()
+  setTimeout(() => w.print(), 300)
 }
 </script>
 
@@ -175,14 +222,23 @@ const downloadQr = (qr: any) => {
       <div class="bg-card shadow-sm border rounded-lg p-6">
         <h2 class="text-lg font-medium mb-4">{{ $t('qr_create_title') }}</h2>
         <form @submit.prevent="createQrCode" class="flex flex-col sm:flex-row gap-4 items-end">
-          <div class="flex-1">
-            <label class="block text-sm font-medium text-foreground mb-1">{{ $t('qr_label_input') }} <span class="text-xs text-muted-foreground">(เช่น โซนแอร์, โต๊ะรวม)</span></label>
+          <div class="flex-1 w-full">
+            <label class="block text-sm font-medium text-foreground mb-1">{{ $t('qr_label_input') }} <span class="text-xs text-muted-foreground">(เช่น โต๊ะ 1, โซนแอร์)</span></label>
             <input v-model="newQrLabel" type="text" :placeholder="$t('qr_label_placeholder')" class="block w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
+          </div>
+          <div class="w-full sm:w-48">
+            <label class="block text-sm font-medium text-foreground mb-1">หมายเลขโต๊ะ (Table ID)</label>
+            <input v-model="newTableIdentifier" type="text" placeholder="เช่น 1, A2, VIP" class="block w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
           </div>
           <button type="submit" :disabled="generating" class="inline-flex justify-center rounded-md border border-transparent bg-primary py-2 px-6 text-sm font-medium text-primary-foreground shadow-sm hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 h-[38px]">
             {{ generating ? $t('qr_generating') : $t('qr_create_btn') }}
           </button>
         </form>
+      </div>
+
+      <div v-if="qrCodes.length" class="flex flex-wrap gap-2">
+        <button @click="printStandees" class="rounded-md border border-input bg-background py-1.5 px-4 text-sm font-medium hover:bg-muted">🖨️ พิมพ์ป้ายตั้งโต๊ะทั้งหมด</button>
+        <button @click="downloadAllZip" class="rounded-md border border-input bg-background py-1.5 px-4 text-sm font-medium hover:bg-muted">📦 ดาวน์โหลด ZIP</button>
       </div>
 
       <!-- QR Codes List -->

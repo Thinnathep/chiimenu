@@ -344,8 +344,8 @@ const activeTab = ref<'menu' | 'line' | 'qr' | 'order' | 'billing'>('menu')
             <Receipt class="w-5 h-5" />
           </div>
           <div>
-            <h2 class="text-base sm:text-lg font-bold text-foreground">ขั้นตอนที่ 5: แพ็กเกจการใช้งาน การต่ออายุ และใบเสร็จรับเงิน</h2>
-            <p class="text-xs text-muted-foreground">รายละเอียดแพ็กเกจราคา และการขอใบกำกับภาษีอย่างถูกต้อง</p>
+            <h2 class="text-base sm:text-lg font-bold text-foreground">ขั้นตอนที่ 5: แพ็กเกจ ต่ออายุอัตโนมัติ 24 ชม. & ใบเสร็จ</h2>
+            <p class="text-xs text-muted-foreground">สแกนจ่ายผ่าน PromptPay QR และอัปโหลดสลิปเพื่อเปิดใช้งานทันทีใน 3 วินาที</p>
           </div>
         </div>
 
@@ -358,18 +358,25 @@ const activeTab = ref<'menu' | 'line' | 'qr' | 'order' | 'billing'>('menu')
         </NuxtLink>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div class="bg-muted/30 p-5 rounded-2xl border space-y-3">
-          <h3 class="font-bold text-sm text-foreground">แพ็กเกจทดลองใช้ & ต่ออายุ</h3>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="bg-muted/30 p-5 rounded-2xl border space-y-2">
+          <h3 class="font-bold text-sm text-foreground">1. ทดลองใช้ฟรี 7 วัน + ผ่อนผัน 3 วัน</h3>
           <p class="text-xs text-muted-foreground leading-relaxed">
-            ร้านค้าใหม่ได้รับสิทธิ์ทดลองใช้งานฟรี 7 วันเต็ม เมื่อหมดอายุสามารถเลือกต่ออายุแพ็กเกจรายเดือนหรือรายปี พร้อมรับโปรโมชั่นส่วนลดพิเศษ 50% สำหรับการต่ออายุครั้งแรก
+            ร้านค้าใหม่ทดลองใช้ฟรี 7 วันเต็ม พร้อมระยะผ่อนผัน (Grace Period) อีก 3 วันที่ลูกค้ายังสแกนสั่งอาหารได้ปกติ และรับส่วนลด 50% สำหรับการต่ออายุครั้งแรก
           </p>
         </div>
 
-        <div class="bg-muted/30 p-5 rounded-2xl border space-y-3">
-          <h3 class="font-bold text-sm text-foreground">การออกใบกำกับภาษีและใบเสร็จ</h3>
+        <div class="bg-muted/30 p-5 rounded-2xl border space-y-2">
+          <h3 class="font-bold text-sm text-foreground">2. ต่ออายุอัตโนมัติ 24 ชม. (PromptPay)</h3>
           <p class="text-xs text-muted-foreground leading-relaxed">
-            ร้านค้าสามารถกรอกชื่อบริษัท ที่อยู่ และเลขประจำตัวผู้เสียภาษี 13 หลัก ในหน้าแพ็กเกจ เพื่อรับใบเสร็จรับเงินและใบกำกับภาษีอิเล็กทรอนิกส์ได้ทันที
+            เลือกแพ็กเกจ (1, 3, 6 หรือ 12 เดือน) สแกนจ่ายด้วยแอปธนาคารใดก็ได้ แล้วอัปโหลดรูปสลิป ระบบจะตรวจสอบสลิปและเพิ่มวันใช้งานให้อัตโนมัติทันทีภายใน 3 วินาที
+          </p>
+        </div>
+
+        <div class="bg-muted/30 p-5 rounded-2xl border space-y-2">
+          <h3 class="font-bold text-sm text-foreground">3. ออกใบเสร็จรับเงิน / ข้อมูลภาษี</h3>
+          <p class="text-xs text-muted-foreground leading-relaxed">
+            กรอกชื่อบริษัท ที่อยู่ และเลขประจำตัวผู้เสียภาษี 13 หลัก ในหน้าแพ็กเกจ เพื่อบันทึกข้อมูลสำหรับออกใบเสร็จรับเงินอิเล็กทรอนิกส์ได้ทันที
           </p>
         </div>
       </div>

@@ -1,5 +1,24 @@
-import { serverSupabaseServiceRole, serverSupabaseClient } from '#supabase/server'
-import { createClient } from '@supabase/supabase-js'
+import { resolveServerSupabase } from '../../utils/runtimeEnv'
+
+const PUBLIC_STORE_COLUMNS = [
+    'id',
+    'name',
+    'name_en',
+    'name_zh',
+    'slug',
+    'description',
+    'description_en',
+    'description_zh',
+    'address',
+    'address_en',
+    'address_zh',
+    'phone',
+    'logo_url',
+    'cover_url',
+    'default_language',
+    'is_active',
+    'trial_ends_at'
+].join(', ')
 
 export default defineEventHandler(async (event) => {
     const shortCode = getRouterParam(event, 'shortCode')
@@ -11,22 +30,7 @@ export default defineEventHandler(async (event) => {
         })
     }
 
-    const config = useRuntimeConfig(event)
-    const rawUrl = (config.public as any)?.supabaseUrl || (config.public as any)?.supabase?.url || process.env.SUPABASE_URL || process.env.NUXT_PUBLIC_SUPABASE_URL || ''
-    const secretKey = (config as any)?.supabaseServiceKey || (config as any)?.supabase?.secretKey || process.env.SUPABASE_SERVICE_KEY || process.env.NUXT_SUPABASE_SECRET_KEY || process.env.SUPABASE_SECRET_KEY || ''
-
-    let supabase: any;
-    if (secretKey && rawUrl) {
-        supabase = createClient(String(rawUrl), String(secretKey), {
-            auth: { persistSession: false, autoRefreshToken: false }
-        })
-    } else {
-        try {
-            supabase = await serverSupabaseServiceRole(event);
-        } catch {
-            supabase = await serverSupabaseClient(event);
-        }
-    }
+    const { supabase } = await resolveServerSupabase(event)
 
     if (!supabase) {
         throw createError({
@@ -59,8 +63,8 @@ export default defineEventHandler(async (event) => {
 
         if (storeBySlug?.id) {
             targetStoreId = storeBySlug.id
-        } else {
-            // 1c. Fallback: Try by store ID directly
+        } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(shortCode)) {
+            // 1c. Fallback: Try by store UUID directly
             const { data: storeById } = await supabase
                 .from('stores')
                 .select('id, is_active')
@@ -80,13 +84,49 @@ export default defineEventHandler(async (event) => {
         }
     }
 
-    // 2. Fetch Store, Categories, and Menu Items in parallel via service role
-    const [storeRes, catRes, itemRes] = await Promise.all([
-        supabase
-            .from('stores')
-            .select('*')
-            .eq('id', targetStoreId)
-            .single(),
+    // 2. Fetch Store public fields first (never leak owner_id, line_user_id, or internal flags)
+    const { data: rawStoreData } = await supabase
+        .from('stores')
+        .select(PUBLIC_STORE_COLUMNS)
+        .eq('id', targetStoreId)
+        .single()
+
+    if (!rawStoreData) {
+        return {
+            notFound: true,
+            message: 'Store details not found'
+        }
+    }
+
+    const isStoreClosed = rawStoreData.is_active === false
+    let isStoreLocked = false
+
+    if (rawStoreData.trial_ends_at) {
+        const GRACE_PERIOD_MS = 3 * 24 * 60 * 60 * 1000 // 3 days (72 hours)
+        const planEnd = new Date(rawStoreData.trial_ends_at).getTime()
+        if (planEnd + GRACE_PERIOD_MS < Date.now()) {
+            isStoreLocked = true
+        }
+    }
+
+    // Strip internal trial_ends_at before returning to unauthenticated tourist client
+    const { trial_ends_at: _omitTrialEndsAt, ...publicStore } = rawStoreData as any
+
+    // Do not return full menu catalog if store is closed or expired beyond 3-day grace
+    if (isStoreClosed || isStoreLocked) {
+        return {
+            success: true,
+            store: publicStore,
+            categories: [],
+            menuItems: [],
+            qrData,
+            isStoreClosed,
+            isStoreLocked
+        }
+    }
+
+    // 3. Fetch Active Categories and Available Menu Items in parallel
+    const [catRes, itemRes] = await Promise.all([
         supabase
             .from('menu_categories')
             .select('*')
@@ -112,29 +152,9 @@ export default defineEventHandler(async (event) => {
             .order('sort_order')
     ])
 
-    const storeData = storeRes.data
-    if (!storeData) {
-        return {
-            notFound: true,
-            message: 'Store details not found'
-        }
-    }
-
-    // Check if store is closed or expired
-    let isStoreClosed = storeData.is_active === false
-    let isStoreLocked = false
-
-    if (storeData.trial_ends_at) {
-        const planEnd = new Date(storeData.trial_ends_at).getTime()
-        const now = Date.now()
-        if (planEnd < now) {
-            isStoreLocked = true
-        }
-    }
-
     return {
         success: true,
-        store: storeData,
+        store: publicStore,
         categories: catRes.data || [],
         menuItems: itemRes.data || [],
         qrData,

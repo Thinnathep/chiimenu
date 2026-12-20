@@ -1,5 +1,10 @@
-import { serverSupabaseServiceRole, serverSupabaseClient, serverSupabaseUser } from '#supabase/server'
-import { createClient } from '@supabase/supabase-js'
+import {
+    resolveServerSupabase,
+    resolveAuthenticatedUser,
+    verifyThreeLayerAdmin,
+    toSatang,
+    fromSatang
+} from '../../utils/runtimeEnv'
 
 interface DailySale {
     sale_date: string;
@@ -95,47 +100,9 @@ const standardCategories: Record<string, { th: string; en: string; zh: string }>
 }
 
 export default defineEventHandler(async (event) => {
-    const config = useRuntimeConfig(event)
-    const rawUrl = (config.public as any)?.supabaseUrl || (config.public as any)?.supabase?.url || process.env.SUPABASE_URL || process.env.NUXT_PUBLIC_SUPABASE_URL || ''
-    const rawKey = (config.public as any)?.supabaseKey || (config.public as any)?.supabase?.key || process.env.SUPABASE_KEY || process.env.NUXT_PUBLIC_SUPABASE_KEY || ''
-    const supabaseUrl = String(rawUrl)
-    const supabaseKey = String(rawKey)
-
-    let client: any
-    try {
-        client = await serverSupabaseClient(event)
-    } catch (e) {
-        // Fallback
-    }
-
-    let serviceRole: any
-    try {
-        serviceRole = await serverSupabaseServiceRole(event)
-    } catch {
-        serviceRole = client
-    }
-
-    let db = serviceRole || client
-    let user = await serverSupabaseUser(event)
-
-    const authHeader = getHeader(event, 'authorization')
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-        const token = authHeader.replace('Bearer ', '').trim()
-        if (token && supabaseUrl && supabaseKey) {
-            const tokenClient = createClient(supabaseUrl, supabaseKey, {
-                global: { headers: { Authorization: `Bearer ${token}` } }
-            })
-            try {
-                const { data: userData } = await tokenClient.auth.getUser(token)
-                if (userData?.user) {
-                    user = userData.user as any
-                    db = tokenClient
-                }
-            } catch (e) {
-                // Ignore token decode error
-            }
-        }
-    }
+    const { supabase: db, rawUrl, secretKey, anonKey } = await resolveServerSupabase(event)
+    const serviceRole = db
+    const user = await resolveAuthenticatedUser(event, rawUrl, secretKey || anonKey)
 
     if (!user) {
         throw createError({
@@ -149,40 +116,8 @@ export default defineEventHandler(async (event) => {
     const period = (query.period as string) || 'today' // 'today' | '7days' | 'month' | 'year'
     const requestedStoreId = query.storeId as string | undefined
 
-    // 1. Determine if current user is Admin
-    const adminEmails = (config.public?.adminEmails || process.env.ADMIN_EMAILS || '')
-        .split(',')
-        .map((e: string) => e.trim().toLowerCase())
-        .filter(Boolean)
-
-    const isEmailAdmin = user.email ? adminEmails.includes(user.email.toLowerCase()) : false
-
-    let isDbAdmin = false
-    try {
-        const { data: adminRecord } = await db
-            .from('admins')
-            .select('id')
-            .eq('id', user.id)
-            .maybeSingle()
-        if (adminRecord?.id) isDbAdmin = true
-    } catch (e) {
-        // ignore
-    }
-
-    if (!isDbAdmin) {
-        try {
-            const { data: profileRecord } = await db
-                .from('profiles')
-                .select('role')
-                .eq('id', user.id)
-                .maybeSingle()
-            if (profileRecord?.role === 'admin') isDbAdmin = true
-        } catch (e) {
-            // ignore
-        }
-    }
-
-    const isAdmin = isEmailAdmin || isDbAdmin
+    // 1. Determine if current user is Admin (Strict 3-Layer AND check per AGENTS.md §3.1)
+    const isAdmin = await verifyThreeLayerAdmin(event, db, user)
 
     // 2. Resolve Target Store
     let targetStore: any = null
@@ -285,21 +220,24 @@ export default defineEventHandler(async (event) => {
 
     try {
         const [optRes, catRes, itemRes] = await Promise.all([
-            queryDb.from('customization_options').select('name_th, name_en, name_zh'),
+            queryDb.from('customization_groups').select('id, store_id, customization_options(name_th, name_en, name_zh)').eq('store_id', storeId),
             queryDb.from('menu_categories').select('id, name_th, name_en, name_zh').eq('store_id', storeId),
             queryDb.from('menu_items').select('id, name_th, category_id').eq('store_id', storeId)
         ])
 
         if (optRes.data) {
-            for (const opt of optRes.data) {
-                const entry = {
-                    name_th: opt.name_th || '',
-                    name_en: opt.name_en || '',
-                    name_zh: opt.name_zh || ''
+            for (const grp of optRes.data) {
+                const opts = Array.isArray(grp.customization_options) ? grp.customization_options : []
+                for (const opt of opts) {
+                    const entry = {
+                        name_th: opt.name_th || '',
+                        name_en: opt.name_en || '',
+                        name_zh: opt.name_zh || ''
+                    }
+                    if (opt.name_th) addonLookup[opt.name_th.trim().toLowerCase()] = entry
+                    if (opt.name_en) addonLookup[opt.name_en.trim().toLowerCase()] = entry
+                    if (opt.name_zh) addonLookup[opt.name_zh.trim().toLowerCase()] = entry
                 }
-                if (opt.name_th) addonLookup[opt.name_th.trim().toLowerCase()] = entry
-                if (opt.name_en) addonLookup[opt.name_en.trim().toLowerCase()] = entry
-                if (opt.name_zh) addonLookup[opt.name_zh.trim().toLowerCase()] = entry
             }
         }
 
@@ -365,12 +303,13 @@ export default defineEventHandler(async (event) => {
     let takeawaySales = 0
     let takeawayCount = 0
 
-    // Spiciness distribution
+    // Spiciness distribution (aligned to canonical 0..4 scale)
     const spiceDistribution: Record<string, number> = {
-        '0': 0, // ไม่เผ็ด
-        '1': 0, // เผ็ดน้อย
-        '2': 0, // เผ็ดปานกลาง
-        '3': 0  // เผ็ดมาก
+        '0': 0,
+        '1': 0, // ไม่เผ็ด (Mild)
+        '2': 0, // เผ็ดน้อย (Low)
+        '3': 0, // เผ็ดปานกลาง (Medium)
+        '4': 0  // เผ็ดมาก (Hot)
     }
 
     // Addons tracking with Multilingual Support
@@ -441,16 +380,29 @@ export default defineEventHandler(async (event) => {
             }
         }
     } else if (period === '7days' || period === 'today' || period === 'month') {
-        const curr = new Date(startDate)
-        while (curr < endDate) {
-            const yyyy = curr.getFullYear()
-            const mm = String(curr.getMonth() + 1).padStart(2, '0')
-            const dd = String(curr.getDate()).padStart(2, '0')
+        const bkkDayFmt = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Bangkok',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            weekday: 'short'
+        })
+        const weekdayMap: Record<string, string> = {
+            Sun: 'อา.', Mon: 'จ.', Tue: 'อ.', Wed: 'พ.', Thu: 'พฤ.', Fri: 'ศ.', Sat: 'ส.'
+        }
+        let currMs = startDate.getTime()
+        const endMs = endDate.getTime()
+        while (currMs < endMs) {
+            const parts = bkkDayFmt.formatToParts(new Date(currMs))
+            const yyyy = parts.find(p => p.type === 'year')?.value || String(bkkYear)
+            const mm = parts.find(p => p.type === 'month')?.value || '01'
+            const dd = parts.find(p => p.type === 'day')?.value || '01'
+            const wk = parts.find(p => p.type === 'weekday')?.value || 'Sun'
             const key = `${yyyy}-${mm}-${dd}`
             dailyMap[key] = {
                 date: key,
                 display: `${dd}/${mm}`,
-                day_name: dayNamesTh[curr.getDay()],
+                day_name: weekdayMap[wk] || wk,
                 sales: 0,
                 count: 0,
                 items_count: 0,
@@ -459,7 +411,7 @@ export default defineEventHandler(async (event) => {
                 dinein_sales: 0,
                 takeaway_sales: 0
             }
-            curr.setDate(curr.getDate() + 1)
+            currMs += 24 * 60 * 60 * 1000
         }
     }
 
@@ -475,8 +427,8 @@ export default defineEventHandler(async (event) => {
                     ? it.unitPrice 
                     : (it.price !== undefined ? it.price : (it.menuItem?.price || 0))
             )
-            const itemTotal = unitPrice * qty
-            orderSum += itemTotal
+            const itemTotal = fromSatang(toSatang(unitPrice) * qty)
+            orderSum = fromSatang(toSatang(orderSum) + toSatang(itemTotal))
             orderItemCount += qty
 
             if (ord.status !== 'cancelled') {

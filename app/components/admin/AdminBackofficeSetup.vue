@@ -231,11 +231,12 @@ const translateDishAI = async () => {
       }
     })
 
-    if (res?.success && res?.data) {
-      dishForm.value.name_en = res.data.name_en || dishForm.value.name_en
-      dishForm.value.name_zh = res.data.name_zh || dishForm.value.name_zh
-      dishForm.value.description_en = res.data.desc_en || dishForm.value.description_en
-      dishForm.value.description_zh = res.data.desc_zh || dishForm.value.description_zh
+    const payload = res?.data || res
+    if (payload && (payload.name_en || payload.name_zh || payload.description_en || payload.description_zh)) {
+      dishForm.value.name_en = payload.name_en || dishForm.value.name_en
+      dishForm.value.name_zh = payload.name_zh || dishForm.value.name_zh
+      dishForm.value.description_en = payload.description_en || payload.desc_en || dishForm.value.description_en
+      dishForm.value.description_zh = payload.description_zh || payload.desc_zh || dishForm.value.description_zh
       useToast().success('AI แปลภาษาอังกฤษและจีนสำเร็จ!')
     } else {
       useToast().error('ไม่สามารถแปลภาษาได้')
@@ -1218,7 +1219,7 @@ const saveStoreProfile = async () => {
               <div v-if="dishForm.is_spicy" class="flex items-center gap-2 pt-1">
                 <span class="text-gray-500 dark:text-gray-400">ระดับความเผ็ด:</span>
                 <button 
-                  v-for="lvl in [1, 2, 3]" 
+                  v-for="lvl in [1, 2, 3, 4]" 
                   :key="lvl"
                   type="button"
                   @click="dishForm.spicy_level = lvl"

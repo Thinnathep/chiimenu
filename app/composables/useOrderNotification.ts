@@ -10,7 +10,7 @@
  * 6. Detailed Android & iOS Installation Modal controls
  */
 
-const VAPID_PUBLIC_KEY = 'BDWwbOf0y6djUnn7A7jGLx49-2IOpAf0_0xs5afrlWfYdRq3shGhFc4zv8fSJarVr2MR5_3aN03HiunMq_fVadk'
+const FALLBACK_VAPID_PUBLIC_KEY = 'BDWwbOf0y6djUnn7A7jGLx49-2IOpAf0_0xs5afrlWfYdRq3shGhFc4zv8fSJarVr2MR5_3aN03HiunMq_fVadk'
 
 // ─── Device Detection ─────────────────────────────────────────────────────────
 export const isIOS = () =>
@@ -43,7 +43,10 @@ export const useOrderNotification = () => {
   const activeInstallTab = useState<'android' | 'ios'>('pwa_active_install_tab', () => isIOS() ? 'ios' : 'android')
 
   const realtimeChannel = ref<any>(null)
+  const serviceChannel = ref<any>(null)
   const client = useSupabaseClient()
+  const config = useRuntimeConfig()
+  const vapidPublicKey = String(config.public?.vapidPublicKey || FALLBACK_VAPID_PUBLIC_KEY).trim()
   const { store } = useCurrentStore()
 
   // ─── Sound Engine (Web Audio API) ─────────────────────────────────────────
@@ -165,7 +168,7 @@ export const useOrderNotification = () => {
   }
 
   // ─── Subscribe to Web Push ─────────────────────────────────────────────────
-  const subscribeToWebPush = async (): Promise<boolean> => {
+  const subscribeToWebPush = async (silent = false): Promise<boolean> => {
     if (!process.client) return false
 
     // iOS: need to be in PWA mode to use push
@@ -202,7 +205,7 @@ export const useOrderNotification = () => {
           if (!sub) {
             sub = await reg.pushManager.subscribe({
               userVisibleOnly: true,
-              applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as unknown as BufferSource
+              applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as unknown as BufferSource
             })
           }
 
@@ -239,7 +242,9 @@ export const useOrderNotification = () => {
         }
       }
 
-      useToast().success('เปิดการแจ้งเตือนเรียบร้อยแล้ว')
+      if (!silent) {
+        useToast().success('เปิดการแจ้งเตือนเรียบร้อยแล้ว')
+      }
       return true
     } catch (e: any) {
       console.error('[ChiiMenu] Push subscribe error:', e)
@@ -404,12 +409,26 @@ export const useOrderNotification = () => {
         }
       )
       .subscribe()
+
+    // Customer "call staff / bill / water" broadcasts from /api/service/call
+    serviceChannel.value = client
+      .channel(`store-events-${store.value.id}`)
+      .on('broadcast', { event: 'service_request' }, (msg: any) => {
+        const p = msg?.payload || {}
+        useToast().warning(`${p.icon || '🔔'} โต๊ะ ${p.tableNo || '-'}: ${p.serviceName || 'เรียกพนักงาน'}`)
+        if (soundEnabled.value) playOrderSound()
+      })
+      .subscribe()
   }
 
   const stopRealtimeListener = () => {
     if (realtimeChannel.value) {
       client.removeChannel(realtimeChannel.value)
       realtimeChannel.value = null
+    }
+    if (serviceChannel.value) {
+      client.removeChannel(serviceChannel.value)
+      serviceChannel.value = null
     }
   }
 
@@ -479,9 +498,9 @@ export const useOrderNotification = () => {
     await registerSW()
     initInstallPrompt()
 
-    // If merchant had explicitly enabled push previously, refresh subscription in background
+    // If merchant had explicitly enabled push previously, refresh subscription silently in background
     if (pushEnabled.value && Notification.permission === 'granted' && store.value?.id) {
-      await subscribeToWebPush()
+      await subscribeToWebPush(true)
     }
 
     startRealtimeListener()

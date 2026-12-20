@@ -17,6 +17,9 @@ import {
   Cookie,
   AlertTriangle
 } from 'lucide-vue-next'
+import { useCookieConsent } from '~/composables/useCookieConsent'
+
+const { openSettings: openCookieSettings } = useCookieConsent()
 
 useHead({
   title: 'นโยบายความเป็นส่วนตัวและข้อกำหนดการใช้งาน (Privacy Policy) - ChiiMenu',
@@ -327,14 +330,108 @@ useHead({
           </div>
         </section>
 
-        <!-- 8. ช่องทางการติดต่อ (Official Contact & DPO) -->
+        <!-- 8. นโยบายการใช้งานคุกกี้ (Cookies Policy & Consent Management) -->
+        <section id="cookies" class="bg-card border rounded-3xl p-6 sm:p-8 shadow-xs space-y-6 scroll-mt-24">
+          <div class="flex items-center gap-3.5 border-b pb-4">
+            <div class="w-10 h-10 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
+              <Cookie class="w-5 h-5" />
+            </div>
+            <div>
+              <h2 class="text-base sm:text-lg font-bold text-foreground">8. นโยบายการใช้งานคุกกี้ (Cookies Policy)</h2>
+              <p class="text-xs text-muted-foreground">ข้อกำหนด การจัดประเภทคุกกี้ และสิทธิการให้ความยินยอมตามมาตรฐาน PDPA</p>
+            </div>
+          </div>
+
+          <div class="space-y-4 text-xs sm:text-sm text-muted-foreground leading-relaxed">
+            <p>
+              เว็บไซต์ ChiiMenu ใช้คุกกี้และเทคโนโลยีจัดเก็บข้อมูลในเบราว์เซอร์ เพื่อให้ระบบทำงานได้อย่างปลอดภัย มีประสิทธิภาพ และอำนวยความสะดวกในการใช้งาน
+              โดยเราเคารพสิทธิความเป็นส่วนตัวของท่านตาม <strong>พระราชบัญญัติคุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562 (PDPA)</strong> โดยไม่เปิดใช้งานคุกกี้ที่ไม่จำเป็นก่อนได้รับความยินยอมโดยชัดแจ้งจากท่าน
+            </p>
+
+            <!-- Cookie Table -->
+            <div class="overflow-x-auto border rounded-2xl">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-muted/70 text-foreground font-semibold border-b">
+                  <tr>
+                    <th class="p-3">ชื่อคุกกี้ / Storage Key</th>
+                    <th class="p-3">หมวดหมู่</th>
+                    <th class="p-3">วัตถุประสงค์การใช้งาน</th>
+                    <th class="p-3">ระยะเวลาจัดเก็บ</th>
+                    <th class="p-3">ผู้ให้บริการ</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-border">
+                  <tr class="hover:bg-muted/20">
+                    <td class="p-3 font-mono font-medium text-foreground">cookie_consent</td>
+                    <td class="p-3"><span class="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium">จำเป็น (Necessary)</span></td>
+                    <td class="p-3">บันทึกการตัดสินใจให้ความยินยอมคุกกี้ของผู้ใช้งาน</td>
+                    <td class="p-3">6 เดือน (180 วัน)</td>
+                    <td class="p-3">ChiiMenu (1st Party)</td>
+                  </tr>
+                  <tr class="hover:bg-muted/20">
+                    <td class="p-3 font-mono font-medium text-foreground">sb-*-auth-token</td>
+                    <td class="p-3"><span class="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium">จำเป็น (Necessary)</span></td>
+                    <td class="p-3">จัดเก็บเซสชันเข้าสู่ระบบและโทเคนยืนยันตัวตนความปลอดภัย</td>
+                    <td class="p-3">7 วัน</td>
+                    <td class="p-3">Supabase / ChiiMenu</td>
+                  </tr>
+                  <tr class="hover:bg-muted/20">
+                    <td class="p-3 font-mono font-medium text-foreground">i18n_redirected</td>
+                    <td class="p-3"><span class="px-2 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium">จำเป็น/การทำงาน (Functional)</span></td>
+                    <td class="p-3">จดจำการเลือกภาษา (ไทย/อังกฤษ/จีน) ของผู้ใช้</td>
+                    <td class="p-3">1 ปี</td>
+                    <td class="p-3">ChiiMenu (1st Party)</td>
+                  </tr>
+                  <tr class="hover:bg-muted/20">
+                    <td class="p-3 font-mono font-medium text-foreground">chiimenu_cart_*</td>
+                    <td class="p-3"><span class="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium">จำเป็น (Necessary)</span></td>
+                    <td class="p-3">จัดเก็บรายการอาหารในตะกร้าชั่วคราวตามโต๊ะอาหาร (LocalStorage)</td>
+                    <td class="p-3">จนกว่าจะสั่งอาหารเสร็จ</td>
+                    <td class="p-3">ChiiMenu (1st Party)</td>
+                  </tr>
+                  <tr class="hover:bg-muted/20">
+                    <td class="p-3 font-mono font-medium text-foreground">_ga / _gid (เมื่อเปิดใช้งาน)</td>
+                    <td class="p-3"><span class="px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-medium">การวิเคราะห์ (Analytics)</span></td>
+                    <td class="p-3">รวบรวมสถิติผู้เข้าชมเว็บไซต์แบบไม่ระบุตัวตน (ปิดเป็นค่าเริ่มต้น โหลดเมื่อยินยอมเท่านั้น)</td>
+                    <td class="p-3">2 ปี / 24 ชม.</td>
+                    <td class="p-3">Google Analytics (3rd Party)</td>
+                  </tr>
+                  <tr class="hover:bg-muted/20">
+                    <td class="p-3 font-mono font-medium text-foreground">_fbp (เมื่อเปิดใช้งาน)</td>
+                    <td class="p-3"><span class="px-2 py-0.5 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 font-medium">การตลาด (Marketing)</span></td>
+                    <td class="p-3">วัดผลแคมเปญโฆษณาและการตลาด (ปิดเป็นค่าเริ่มต้น โหลดเมื่อยินยอมเท่านั้น)</td>
+                    <td class="p-3">3 เดือน</td>
+                    <td class="p-3">Meta Pixel (3rd Party)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Manage / Withdraw Consent Notice -->
+            <div class="bg-muted/40 p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <strong class="text-foreground block mb-0.5">การเพิกถอนหรือปรับเปลี่ยนความยินยอม (Consent Withdrawal)</strong>
+                <span class="text-xs text-muted-foreground">ท่านสามารถปรับเปลี่ยนความยินยอมคุกกี้ได้ตลอดเวลาผ่านปุ่มนี้ หรือคลิกลิงก์ "ตั้งค่าคุกกี้" ด้านล่างของเว็บไซต์</span>
+              </div>
+              <button
+                type="button"
+                @click="openCookieSettings"
+                class="px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs rounded-xl shadow-xs transition-all shrink-0 cursor-pointer"
+              >
+                เปิดแผงตั้งค่าคุกกี้ (Cookie settings)
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 9. ช่องทางการติดต่อและข้อมูลผู้ควบคุมข้อมูลส่วนบุคคล (Official Contact & Data Controller) -->
         <section class="bg-gradient-to-br from-emerald-500/10 via-card to-emerald-500/5 border-2 border-emerald-500/30 rounded-3xl p-6 sm:p-8 shadow-sm space-y-4">
           <div class="flex items-center gap-3.5">
             <div class="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center text-2xl shadow-sm shadow-emerald-200">
               <MessageSquare class="w-6 h-6" />
             </div>
             <div>
-              <h2 class="text-base sm:text-lg font-bold text-foreground">8. ช่องทางการติดต่อเจ้าหน้าที่คุ้มครองข้อมูล (Contact & Support)</h2>
+              <h2 class="text-base sm:text-lg font-bold text-foreground">9. ช่องทางการติดต่อเจ้าหน้าที่คุ้มครองข้อมูล (Contact & Support)</h2>
               <p class="text-xs text-muted-foreground">สอบถามข้อมูลเพิ่มเติม ร้องเรียน หรือใช้สิทธิทางกฎหมาย</p>
             </div>
           </div>
@@ -343,6 +440,23 @@ useHead({
             <p class="text-muted-foreground">
               หากท่านมีข้อสงสัยเกี่ยวกับนโยบายความเป็นส่วนตัวนี้ หรือต้องการยื่นคำร้องขอใช้สิทธิตามกฎหมาย PDPA กรุณาติดต่อทีมงานและเจ้าหน้าที่คุ้มครองข้อมูลส่วนบุคคล (DPO) ได้ทาง:
             </p>
+
+            <!-- Data Controller Details & Placeholders -->
+            <div class="bg-muted/30 p-3.5 rounded-xl border border-border/80 space-y-2 text-xs">
+              <div>
+                <span class="font-bold text-foreground">ผู้ควบคุมข้อมูลส่วนบุคคล (Data Controller): </span>
+                <span class="text-primary font-semibold">[ชื่อผู้ควบคุมข้อมูลส่วนบุคคล / Data Controller Name]</span>
+              </div>
+              <div>
+                <span class="font-bold text-foreground">อีเมลติดต่อ (Contact Email): </span>
+                <span class="text-primary font-semibold">[อีเมลสำหรับติดต่อเรื่องข้อมูลส่วนบุคคล / Contact Email: privacy@chiimenu.com]</span>
+              </div>
+              <div>
+                <span class="font-bold text-foreground">ที่อยู่สำหรับติดต่อ (Registered Address): </span>
+                <span class="text-primary font-semibold">[ที่อยู่สำนักงาน / Registered Address: กรุงเทพมหานคร ประเทศไทย]</span>
+              </div>
+            </div>
+
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t">
               <div>
                 <p class="font-bold text-foreground">ฝ่ายบริการลูกค้าและคุ้มครองข้อมูล (ChiiMenu Support)</p>

@@ -72,16 +72,13 @@ const getTodayRangeStr = () => {
   return `${y}-${m}-${d}T00:00:00+07:00`
 }
 
-// Calculate Order Total Price strictly from items jsonb
+// Calculate Order Total Price strictly from items jsonb (unitPrice already includes verified add-ons)
 const computeOrderTotal = (order: any): number => {
   if (!order?.items || !Array.isArray(order.items)) return 0
   return order.items.reduce((sum: number, it: any) => {
     const unitPrice = Number(it.unitPrice ?? it.price ?? it.menuItem?.price ?? 0)
     const qty = Number(it.quantity || 1)
-    const optionsTotal = Array.isArray(it.selectedOptions)
-      ? it.selectedOptions.reduce((optSum: number, opt: any) => optSum + Number(opt.extra_price ?? opt.price ?? 0), 0)
-      : (Array.isArray(it.addonNames) ? 0 : 0)
-    return sum + ((unitPrice + optionsTotal) * qty)
+    return sum + (unitPrice * qty)
   }, 0)
 }
 

@@ -81,7 +81,7 @@ const fetchCategories = async () => {
     return
   }
 
-  categories.value = data || []
+  categories.value = (data || []).filter((c: any) => !c.deleted_at)
 }
 
 // === Filtered Categories Computed ===
@@ -299,7 +299,14 @@ const deleteCategory = async (cat: any) => {
   
   if (!result.isConfirmed) return
   
-  const { error } = await (client as any).from('menu_categories').delete().eq('id', cat.id)
+  let { error } = await (client as any)
+    .from('menu_categories')
+    .update({ is_active: false, deleted_at: new Date().toISOString() })
+    .eq('id', cat.id)
+  if (error) {
+    const retry = await (client as any).from('menu_categories').update({ is_active: false }).eq('id', cat.id)
+    error = retry.error
+  }
   if (!error) {
     swal.fire({ title: 'ลบสำเร็จ!', icon: 'success', timer: 1200, showConfirmButton: false })
     await fetchCategories()

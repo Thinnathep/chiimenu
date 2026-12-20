@@ -17,6 +17,7 @@ useHead({
     <ClientOnly>
       <GlobalAlert />
       <ToastContainer />
+      <CookieConsentBanner />
     </ClientOnly>
   </div>
 </template>

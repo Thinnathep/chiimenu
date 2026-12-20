@@ -1,15 +1,12 @@
-import webpush from 'web-push'
-import { createClient } from '@supabase/supabase-js'
+import { resolveRuntimeSecret, resolveServerSupabase } from '../../utils/runtimeEnv'
+import { sendEdgeWebPush } from '../../utils/webpushEdge'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody(event)
-  const { storeId, title, message, orderId, secret } = body
+  const { storeId, title, message, orderId, secret } = body || {}
 
-  const config = useRuntimeConfig(event)
-
-  // Simple secret check to prevent abuse (set WEBHOOK_SECRET in env)
-  const expectedSecret = config.webhookSecret || process.env.WEBHOOK_SECRET || 'chiimenu_push_webhook_secret_2026'
-  if (secret !== expectedSecret) {
+  const expectedSecret = resolveRuntimeSecret(event, 'webhookSecret', ['WEBHOOK_SECRET', 'NUXT_WEBHOOK_SECRET'])
+  if (!expectedSecret || !secret || secret !== expectedSecret) {
     throw createError({ statusCode: 403, message: 'Forbidden' })
   }
 
@@ -17,31 +14,23 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, message: 'Missing storeId' })
   }
 
-  if (!config.vapidPublicKey || !config.vapidPrivateKey) {
+  const vapidPublicKey = resolveRuntimeSecret(event, 'vapidPublicKey', ['VAPID_PUBLIC_KEY', 'NUXT_VAPID_PUBLIC_KEY', 'NUXT_PUBLIC_VAPID_PUBLIC_KEY'])
+  const vapidPrivateKey = resolveRuntimeSecret(event, 'vapidPrivateKey', ['VAPID_PRIVATE_KEY', 'NUXT_VAPID_PRIVATE_KEY'])
+  const vapidEmail = resolveRuntimeSecret(event, 'vapidEmail', ['VAPID_EMAIL', 'NUXT_VAPID_EMAIL'], 'mailto:admin@chiimenu.com')
+
+  if (!vapidPublicKey || !vapidPrivateKey) {
     console.warn('[push/notify] VAPID keys not configured, skipping web push')
     return { success: false, skipped: true, message: 'VAPID keys not configured' }
   }
 
-  webpush.setVapidDetails(
-    config.vapidEmail || 'mailto:admin@chiimenu.com',
-    config.vapidPublicKey,
-    config.vapidPrivateKey
-  )
-
-  const supabaseUrl = (config.public as any)?.supabaseUrl || (config.public as any)?.supabase?.url || process.env.NUXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || ''
-  const supabaseKey = (config as any)?.supabaseServiceKey || (config as any)?.supabase?.secretKey || process.env.SUPABASE_SERVICE_KEY || process.env.NUXT_SUPABASE_SECRET_KEY || process.env.SUPABASE_SECRET_KEY || ''
-
-  if (!supabaseUrl || !supabaseKey) {
+  const { supabase, rawUrl, secretKey } = await resolveServerSupabase(event)
+  if (!supabase || !rawUrl || !secretKey) {
     console.warn('[push/notify] Supabase service key missing, skipping push notification')
     return { success: false, skipped: true, message: 'Supabase service key missing' }
   }
 
-  const db = createClient(supabaseUrl, supabaseKey, {
-    auth: { persistSession: false, autoRefreshToken: false }
-  })
-
   // Get all push subscriptions for this store
-  const { data: subs, error: fetchErr } = await db
+  const { data: subs, error: fetchErr } = await supabase
     .from('push_subscriptions')
     .select('endpoint, p256dh, auth')
     .eq('store_id', storeId)
@@ -67,32 +56,34 @@ export default defineEventHandler(async (event) => {
   const expiredEndpoints: string[] = []
 
   await Promise.allSettled(
-    subs.map(async (sub) => {
+    subs.map(async (sub: any) => {
       try {
-        await webpush.sendNotification(
+        await sendEdgeWebPush(
           { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
           payload,
-          { TTL: 3600, urgency: 'high' }
+          {
+            subject: vapidEmail,
+            publicKey: vapidPublicKey,
+            privateKey: vapidPrivateKey
+          },
+          { ttl: 3600, urgency: 'high' }
         )
         sent++
       } catch (err: any) {
-        // 410 = subscription expired/unsubscribed, 404 = not found
         if (err.statusCode === 410 || err.statusCode === 404) {
           expiredEndpoints.push(sub.endpoint)
         } else {
-          console.error('[push/notify] send error:', err.statusCode, err.body)
+          console.error('[push/notify] send error:', err.statusCode, err.body || err.message)
         }
       }
     })
   )
 
-  // Cleanup expired subscriptions
   if (expiredEndpoints.length > 0) {
-    await db
+    await supabase
       .from('push_subscriptions')
       .delete()
       .in('endpoint', expiredEndpoints)
-    console.log(`[push/notify] Removed ${expiredEndpoints.length} expired subscriptions`)
   }
 
   return { success: true, sent, total: subs.length, removed: expiredEndpoints.length }

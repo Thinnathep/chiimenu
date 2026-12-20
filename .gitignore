@@ -22,3 +22,12 @@ logs
 .env
 .env.*
 !.env.example
+
+# Python & test caches
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local scratch & agent working files
+scratch/
+.agents/

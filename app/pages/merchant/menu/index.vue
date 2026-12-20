@@ -88,8 +88,8 @@ const loadMenuData = async () => {
           .order('sort_order', { ascending: true })
       ])
       
-      categories.value = catRes.data || []
-      menuItems.value = itemRes.data || []
+      categories.value = (catRes.data || []).filter((c: any) => !c.deleted_at)
+      menuItems.value = (itemRes.data || []).filter((i: any) => !i.deleted_at)
     }
   } catch (error) {
     console.error('Fetch merchant menu error:', error)
@@ -98,9 +98,9 @@ const loadMenuData = async () => {
   }
 }
 
-// === Accordion Toggle Helpers (Default: Collapsed for Clean Screen) ===
+// === Accordion Toggle Helpers (Default: Expanded so all-age merchants see dishes immediately) ===
 const isCategoryCollapsed = (catId: string): boolean => {
-  return collapsedCategories.value[catId] !== false
+  return collapsedCategories.value[catId] === true
 }
 
 const toggleCategoryCollapse = (catId: string) => {
@@ -160,10 +160,15 @@ const deleteMenuItem = async (item: any) => {
 
   if (!result.isConfirmed) return
 
-  const { error } = await (client as any)
+  let { error } = await (client as any)
     .from('menu_items')
-    .delete()
+    .update({ is_available: false, deleted_at: new Date().toISOString() })
     .eq('id', item.id)
+
+  if (error) {
+    const retry = await (client as any).from('menu_items').update({ is_available: false }).eq('id', item.id)
+    error = retry.error
+  }
 
   if (!error) {
     menuItems.value = menuItems.value.filter(i => i.id !== item.id)

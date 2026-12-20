@@ -154,15 +154,5 @@ TO anon, authenticated
 USING (true);
 
 
--- ------------------------------------------------------------------------------
--- 8. RESTORE DISH AVAILABILITY & EXTEND EXPIRED STORES
--- ------------------------------------------------------------------------------
--- Ensure all menu items are marked available for ordering
-UPDATE public.menu_items 
-SET is_available = true 
-WHERE is_available = false;
-
--- Extend trial for active stores that have expired
-UPDATE public.stores 
-SET trial_ends_at = NOW() + INTERVAL '365 days'
-WHERE trial_ends_at < NOW();
+-- Remove unsafe data-mutating UPDATE statements from migration 43 so re-running
+-- schema scripts never revives sold-out dishes or extends expired stores unintentionally.

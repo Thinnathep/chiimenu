@@ -44,6 +44,7 @@ const shortCode = route.params.shortCode as string
 // === Composable & Branding Theme ===
 const { palette, extractFromImage, DEFAULT_THEME_COLOR } = useBrandTheme()
 const { t, locale, locales, setLocale } = useI18n()
+const { fontSizeLevel, toggleFontSize, initFontSize } = useFontSize()
 
 // === Core State ===
 const loading = ref(true)
@@ -79,6 +80,50 @@ const orderSuccess = ref(false)
 const submittedOrderData = ref<any>(null)
 const cartBouncing = ref(false)
 
+// === Cart persistence (per store + table) ===
+const cartStorageKey = () => `chiimenu_cart_${shortCode}_${tableNo.value.trim() || 'x'}`
+const restoreCart = () => {
+  if (typeof window === 'undefined' || cart.value.length) return
+  try {
+    const saved = JSON.parse(localStorage.getItem(cartStorageKey()) || '[]')
+    if (!Array.isArray(saved)) return
+    const live = new Map(menuItems.value.map((m: any) => [m.id, m]))
+    cart.value = saved.filter((c: any) => {
+      const m: any = live.get(c?.menuItem?.id)
+      return m && m.is_available !== false
+    })
+  } catch { /* ignore corrupt cache */ }
+}
+watch(loading, (v) => { if (!v) restoreCart() })
+watch(cart, (v) => {
+  if (typeof window === 'undefined' || loading.value) return
+  try {
+    if (v.length) localStorage.setItem(cartStorageKey(), JSON.stringify(v))
+    else localStorage.removeItem(cartStorageKey())
+  } catch { /* storage full/blocked */ }
+}, { deep: true })
+
+// === Live order status (polls public status endpoint) ===
+const liveStatus = ref<'pending' | 'confirmed' | 'completed' | 'cancelled'>('pending')
+let statusTimer: ReturnType<typeof setInterval> | null = null
+const stopStatusPolling = () => { if (statusTimer) { clearInterval(statusTimer); statusTimer = null } }
+const pollStatus = async (orderId: string) => {
+  try {
+    const r: any = await $fetch(`/api/order/status/${orderId}`)
+    if (r?.status) liveStatus.value = r.status
+    if (r?.status === 'completed' || r?.status === 'cancelled') stopStatusPolling()
+  } catch { /* transient; retry next tick */ }
+}
+const startStatusPolling = (orderId: string) => {
+  stopStatusPolling()
+  liveStatus.value = 'pending'
+  if (!/^[0-9a-f-]{36}$/i.test(orderId)) return
+  pollStatus(orderId)
+  statusTimer = setInterval(() => pollStatus(orderId), 8000)
+}
+onUnmounted(stopStatusPolling)
+const statusStep = computed(() => ({ pending: 1, confirmed: 2, completed: 3, cancelled: 0 } as const)[liveStatus.value])
+
 // === Service Request Modal ===
 const isServiceModalOpen = ref(false)
 const serviceSuccessMsg = ref('')
@@ -86,6 +131,7 @@ const isCallingService = ref(false)
 
 // === Item Customization Bottom Sheet ===
 interface AddonOptionSelection {
+  id?: string
   name: string
   name_th?: string
   name_en?: string
@@ -95,7 +141,7 @@ interface AddonOptionSelection {
 
 const selectedItem = ref<any>(null)
 const itemSpiceLevel = ref<number>(1)
-const itemAddons = ref<Record<string, AddonOptionSelection>>({})
+const itemAddons = ref<Record<string, AddonOptionSelection[]>>({})
 const itemQuantity = ref<number>(1)
 const itemNote = ref('')
 const quickNoteChips = [
@@ -122,6 +168,7 @@ const dynamicThemeStyles = computed(() => {
 
 // === Fetch Store & Menu Data ===
 onMounted(async () => {
+  initFontSize()
   try {
     // Check query params for table number e.g. ?table=5 or ?t=5
     if (route.query.table) {
@@ -279,11 +326,12 @@ onMounted(async () => {
         return
       }
       
-      // Check plan expiration
+      // Check plan expiration with 3-day Grace Period
       if (storeData.trial_ends_at) {
+        const GRACE_PERIOD_MS = 3 * 24 * 60 * 60 * 1000
         const planEnd = new Date(storeData.trial_ends_at).getTime()
         const now = new Date().getTime()
-        if (planEnd < now) {
+        if (planEnd + GRACE_PERIOD_MS < now) {
           isStoreLocked.value = true
           loading.value = false
           return
@@ -372,7 +420,8 @@ const playPronunciation = (textTh: string, itemId?: string) => {
 // === Item Modal & Options ===
 const openItemModal = (item: any) => {
   selectedItem.value = item
-  itemSpiceLevel.value = item.spicy_level || (item.is_spicy ? 2 : 1)
+  const clampedSpice = Math.min(4, Math.max(1, Number(item.spicy_level || (item.is_spicy ? 2 : 1))))
+  itemSpiceLevel.value = clampedSpice
   itemAddons.value = {}
   itemQuantity.value = 1
   itemNote.value = ''
@@ -408,23 +457,48 @@ onUnmounted(() => {
   }
 })
 
-const selectAddonOption = (groupId: string, option: any) => {
-  const currentVal = itemAddons.value[groupId]?.name
+const isAddonOptionSelected = (groupId: string, option: any): boolean => {
+  const list = itemAddons.value[groupId]
+  if (!Array.isArray(list)) return false
   const targetVal = option[`name_${locale.value}`] || option.name_en || option.name_th
+  return list.some(s => (option.id && s.id === option.id) || s.name === targetVal)
+}
 
-  if (currentVal === targetVal) {
-    // Toggle off if clicking the same option
+const selectAddonOption = (groupId: string, option: any, isMultiple = false) => {
+  const targetVal = option[`name_${locale.value}`] || option.name_en || option.name_th
+  const newEntry: AddonOptionSelection = {
+    id: option.id,
+    name: targetVal,
+    name_th: option.name_th || '',
+    name_en: option.name_en || '',
+    name_zh: option.name_zh || '',
+    price: Number(option.extra_price !== undefined ? option.extra_price : (option.price_delta || option.price || 0))
+  }
+
+  const currentList = Array.isArray(itemAddons.value[groupId]) ? [...itemAddons.value[groupId]!] : []
+  const existingIdx = currentList.findIndex(s => (option.id && s.id === option.id) || s.name === targetVal)
+
+  if (isMultiple) {
+    if (existingIdx >= 0) {
+      currentList.splice(existingIdx, 1)
+    } else {
+      currentList.push(newEntry)
+    }
     const copy = { ...itemAddons.value }
-    delete copy[groupId]
+    if (currentList.length === 0) {
+      delete copy[groupId]
+    } else {
+      copy[groupId] = currentList
+    }
     itemAddons.value = copy
   } else {
-    itemAddons.value[groupId] = {
-      name: targetVal,
-      name_th: option.name_th || '',
-      name_en: option.name_en || '',
-      name_zh: option.name_zh || '',
-      price: Number(option.extra_price !== undefined ? option.extra_price : (option.price_delta || option.price || 0))
+    const copy = { ...itemAddons.value }
+    if (existingIdx >= 0) {
+      delete copy[groupId]
+    } else {
+      copy[groupId] = [newEntry]
     }
+    itemAddons.value = copy
   }
 }
 
@@ -439,11 +513,14 @@ const addQuickNote = (chip: any) => {
 
 const modalCalculatedUnitPrice = computed(() => {
   if (!selectedItem.value) return 0
-  let base = Number(selectedItem.value.price || 0)
+  let baseSatang = Math.round(Number(selectedItem.value.price || 0) * 100)
   for (const key in itemAddons.value) {
-    base += Number(itemAddons.value[key]?.price || 0)
+    const list = itemAddons.value[key] || []
+    for (const sel of list) {
+      baseSatang += Math.round(Number(sel?.price || 0) * 100)
+    }
   }
-  return base
+  return baseSatang / 100
 })
 
 // === Direct Quick Add to Cart (for simple items) ===
@@ -490,9 +567,12 @@ const addToCart = () => {
       const group = mic.customization_groups
       if (group && group.is_required === true) {
         const groupId = group.id
-        if (!itemAddons.value[groupId]) {
+        if (!itemAddons.value[groupId] || itemAddons.value[groupId]!.length === 0) {
           const groupName = group[`name_${locale.value}`] || group.name_en || group.name_th || 'ตัวเลือก'
-          alert(`กรุณาเลือก "${groupName}" ก่อนเพิ่มลงตะกร้า`)
+          const msg = locale.value === 'zh'
+            ? `请先选择 "${groupName}"`
+            : (locale.value === 'en' ? `Please select "${groupName}" first` : `กรุณาเลือก "${groupName}" ก่อนเพิ่มลงตะกร้า`)
+          useToast().warning(msg)
           return
         }
       }
@@ -501,8 +581,9 @@ const addToCart = () => {
   
   const formattedAddons: string[] = []
   for (const k in itemAddons.value) {
-    if (itemAddons.value[k]?.name) {
-      formattedAddons.push(itemAddons.value[k].name)
+    const list = itemAddons.value[k] || []
+    for (const sel of list) {
+      if (sel?.name) formattedAddons.push(sel.name)
     }
   }
 
@@ -561,7 +642,7 @@ const submitOrder = async () => {
     : tableNo.value.trim()
 
   if (orderType.value === 'dinein' && !tableNo.value.trim()) {
-    alert(locale.value === 'zh' ? '请填写您的桌号' : (locale.value === 'en' ? 'Please enter your Table Number' : 'กรุณาระบุหมายเลขโต๊ะ'))
+    useToast().warning(locale.value === 'zh' ? '请填写您的桌号' : (locale.value === 'en' ? 'Please enter your Table Number' : 'กรุณาระบุหมายเลขโต๊ะ'))
     return
   }
   if (cart.value.length === 0) return
@@ -590,12 +671,14 @@ const submitOrder = async () => {
       note: orderNote.value.trim()
     }
 
+    cart.value = []
+    startStatusPolling(String(submittedOrderData.value.orderId))
     orderSuccess.value = true
     isCartOpen.value = false
     orderNote.value = ''
   } catch (e: any) {
     console.error('Order submit error:', e)
-    alert(e?.data?.message || 'Failed to submit order. Please try again.')
+    useToast().error(e?.data?.message || (locale.value === 'zh' ? '下单失败，请重试' : (locale.value === 'en' ? 'Failed to submit order. Please try again.' : 'ส่งออเดอร์ไม่สำเร็จ กรุณาลองอีกครั้ง')))
   } finally {
     isSubmitting.value = false
   }
@@ -628,7 +711,7 @@ const sendServiceRequest = async (type: string) => {
     }, 2500)
   } catch (err: any) {
     console.error('Service call error:', err)
-    alert(err?.data?.message || (locale.value === 'zh' ? '呼叫失败，请直接呼叫店员' : (locale.value === 'en' ? 'Failed to call staff. Please alert the staff directly.' : 'ไม่สามารถส่งคำขอได้ กรุณาเรียกพนักงานโดยตรง')))
+    useToast().error(err?.data?.message || (locale.value === 'zh' ? '呼叫失败，请直接呼叫店员' : (locale.value === 'en' ? 'Failed to call staff. Please alert the staff directly.' : 'ไม่สามารถส่งคำขอได้ กรุณาเรียกพนักงานโดยตรง')))
   } finally {
     isCallingService.value = false
   }
@@ -816,8 +899,12 @@ const getCategoryEmoji = (name: string) => {
         ⏳
       </div>
       <div>
-        <h2 class="text-xl font-black text-foreground">Service Unavailable</h2>
-        <p class="text-xs text-muted-foreground mt-1">ร้านค้านี้หมดระยะเวลาทดลองใช้งาน กรุณาติดต่อพนักงานของร้าน</p>
+        <h2 class="text-xl font-black text-foreground">
+          {{ locale === 'zh' ? '暂停在线点餐' : (locale === 'en' ? 'Temporarily Closed for Online Orders' : 'หน้าร้านปิดรับออเดอร์ชั่วคราว') }}
+        </h2>
+        <p class="text-xs text-muted-foreground mt-1 max-w-xs mx-auto">
+          {{ locale === 'zh' ? '请直接向店员点餐，给您带来不便敬请谅解。' : (locale === 'en' ? 'Please order directly with the restaurant staff.' : 'กรุณาสั่งอาหารกับพนักงานที่หน้าร้านโดยตรง ขออภัยในความไม่สะดวกค่ะ') }}
+        </p>
       </div>
     </div>
 
@@ -850,8 +937,18 @@ const getCategoryEmoji = (name: string) => {
             </div>
           </div>
 
-          <!-- Actions: Language Switcher & Call Staff -->
+          <!-- Actions: Font Size (All-Ages), Call Staff & Language Switcher -->
           <div class="flex items-center gap-1.5 shrink-0">
+            <!-- 1-Tap Font Size Toggle for All Ages -->
+            <button
+              type="button"
+              @click="toggleFontSize()"
+              class="px-2 py-1 rounded-xl text-[11px] font-black transition-all border border-border/60 hover:bg-muted text-foreground flex items-center gap-0.5 shadow-2xs cursor-pointer"
+              :title="locale === 'zh' ? '调整字号' : (locale === 'en' ? 'Change Text Size' : 'ปรับขนาดตัวอักษร (สำหรับผู้สูงอายุ/ทุกวัย)')"
+            >
+              <span>{{ fontSizeLevel === 'md' ? 'ก+' : (fontSizeLevel === 'lg' ? 'ก++' : (fontSizeLevel === 'xl' ? 'ก-' : 'ก')) }}</span>
+            </button>
+
             <!-- Call Staff Button -->
             <button 
               @click="isServiceModalOpen = true"
@@ -1187,6 +1284,26 @@ const getCategoryEmoji = (name: string) => {
 
       </div>
 
+      <!-- Bottom Menu Legal & Dietary Note -->
+      <div class="mt-8 pt-4 pb-24 border-t border-border/40 text-center px-4 space-y-3">
+        <p class="text-[10px] sm:text-xs text-muted-foreground/75 leading-relaxed max-w-md mx-auto">
+          * {{ locale === 'zh' ? '过敏原与菜品信息由餐厅提供。若有严重食物过敏，请在点餐前直接告知店员。' : (locale === 'en' ? 'Allergen and dish information is provided by the restaurant. Please notify staff directly if you have severe food allergies.' : 'ข้อมูลอาหารและสารก่อภูมิแพ้จัดทำโดยร้านค้า โปรดแจ้งพนักงานโดยตรงก่อนสั่งอาหารหากท่านมีอาการแพ้รุนแรง') }}
+        </p>
+
+        <!-- Subtle Viral Loop: Powered by ChiiMenu -->
+        <div class="pt-2 flex justify-center">
+          <NuxtLink 
+            to="/" 
+            target="_blank"
+            class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-muted/40 hover:bg-muted text-muted-foreground/80 hover:text-foreground text-[10px] sm:text-[11px] font-medium transition-all border border-border/40 hover:border-primary/40 group shadow-2xs"
+          >
+            <img src="/logo-icon.png" alt="ChiiMenu" class="w-3.5 h-3.5 rounded object-contain group-hover:scale-105 transition-transform">
+            <span>{{ locale === 'zh' ? '由 ChiiMenu 提供技术支持 • 免费试用' : (locale === 'en' ? 'Powered by ChiiMenu • Free Trial' : 'ระบบสั่งอาหารโดย ChiiMenu • ทดลองใช้ฟรี') }}</span>
+            <span class="text-primary group-hover:translate-x-0.5 transition-transform">→</span>
+          </NuxtLink>
+        </div>
+      </div>
+
     </div>
 
     <!-- ============================================================= -->
@@ -1272,6 +1389,11 @@ const getCategoryEmoji = (name: string) => {
                 </span>
               </template>
             </div>
+
+            <!-- Legal Allergen Disclaimer -->
+            <p class="text-[9px] text-amber-700/80 dark:text-amber-300/80 leading-tight pt-1 border-t border-amber-500/20">
+              * {{ locale === 'zh' ? '过敏原信息由餐厅提供。若有严重食物过敏，请务必直接告知店员。' : (locale === 'en' ? 'Allergen info is provided by the restaurant. Please notify staff directly if you have severe allergies.' : 'ข้อมูลจากร้านค้า โปรดแจ้งพนักงานโดยตรงหากท่านมีอาการแพ้อาหารรุนแรง') }}
+            </p>
           </div>
 
           <!-- Spice Level Options -->
@@ -1305,24 +1427,27 @@ const getCategoryEmoji = (name: string) => {
               <div class="space-y-2">
                 <h4 class="text-xs font-bold text-foreground flex items-center justify-between">
                   <span>{{ cust.customization_groups[`name_${locale}`] || cust.customization_groups.name_en || cust.customization_groups.name_th }}</span>
-                  <span class="text-[10px] text-muted-foreground">(เลือกได้ 1 อย่าง)</span>
+                  <span class="text-[10px] text-muted-foreground">
+                    {{ cust.customization_groups.is_multiple ? (locale === 'zh' ? '(可多选)' : (locale === 'en' ? '(Select multiple)' : '(เลือกได้หลายอย่าง)')) : (locale === 'zh' ? '(选 1 项)' : (locale === 'en' ? '(Select 1)' : '(เลือกได้ 1 อย่าง)')) }}
+                  </span>
                 </h4>
 
                 <div v-if="cust.customization_groups.customization_options?.length" class="space-y-1.5">
                   <div 
                     v-for="opt in cust.customization_groups.customization_options" 
                     :key="opt.id"
-                    @click="selectAddonOption(cust.customization_groups.id, opt)"
+                    @click="selectAddonOption(cust.customization_groups.id, opt, Boolean(cust.customization_groups.is_multiple))"
                     class="flex items-center justify-between p-2.5 rounded-xl border cursor-pointer transition-all"
-                    :class="itemAddons[cust.customization_groups.id]?.name === (opt[`name_${locale}`] || opt.name_en || opt.name_th) ? 'font-bold shadow-2xs' : 'border-border/60 hover:bg-muted/40'"
-                    :style="itemAddons[cust.customization_groups.id]?.name === (opt[`name_${locale}`] || opt.name_en || opt.name_th) ? { borderColor: palette.primary, backgroundColor: palette.primarySubtle } : {}"
+                    :class="isAddonOptionSelected(cust.customization_groups.id, opt) ? 'font-bold shadow-2xs' : 'border-border/60 hover:bg-muted/40'"
+                    :style="isAddonOptionSelected(cust.customization_groups.id, opt) ? { borderColor: palette.primary, backgroundColor: palette.primarySubtle } : {}"
                   >
                     <div class="flex items-center gap-2">
                       <div 
-                        class="w-4 h-4 rounded-full border flex items-center justify-center text-[9px]"
-                        :style="itemAddons[cust.customization_groups.id]?.name === (opt[`name_${locale}`] || opt.name_en || opt.name_th) ? { backgroundColor: palette.primary, color: palette.primaryContrast, borderColor: palette.primary } : {}"
+                        class="w-4 h-4 border flex items-center justify-center text-[9px]"
+                        :class="cust.customization_groups.is_multiple ? 'rounded' : 'rounded-full'"
+                        :style="isAddonOptionSelected(cust.customization_groups.id, opt) ? { backgroundColor: palette.primary, color: palette.primaryContrast, borderColor: palette.primary } : {}"
                       >
-                        <Check v-if="itemAddons[cust.customization_groups.id]?.name === (opt[`name_${locale}`] || opt.name_en || opt.name_th)" class="w-3 h-3 stroke-[3]" />
+                        <Check v-if="isAddonOptionSelected(cust.customization_groups.id, opt)" class="w-3 h-3 stroke-[3]" />
                       </div>
                       <span class="text-xs">{{ opt[`name_${locale}`] || opt.name_en || opt.name_th }}</span>
                     </div>
@@ -1595,6 +1720,11 @@ const getCategoryEmoji = (name: string) => {
             <span class="text-base font-black" :style="{ color: palette.primary }">{{ formatPrice(cartTotal) }}</span>
           </div>
 
+          <!-- Legal / Allergen Note -->
+          <p class="text-[9px] text-muted-foreground/75 text-center leading-tight">
+            * {{ locale === 'zh' ? '过敏严重者请直接告知店员。' : (locale === 'en' ? 'Please notify staff directly for severe allergies.' : 'หากแพ้อาหารรุนแรง โปรดแจ้งพนักงานโดยตรง') }}
+          </p>
+
           <!-- Submit Order Button -->
           <button 
             @click="submitOrder" 
@@ -1629,28 +1759,28 @@ const getCategoryEmoji = (name: string) => {
           {{ locale === 'zh' ? '下单成功！' : (locale === 'en' ? 'Order Placed Successfully!' : 'สั่งอาหารเรียบร้อยแล้ว!') }}
         </h2>
         <p class="text-xs text-muted-foreground mt-1">
-          {{ locale === 'zh' ? '厨房正在为您准备美食，请在座位稍候' : (locale === 'en' ? 'Your order is sent to the kitchen. Please relax.' : 'ระบบส่งรายการไปยังห้องครัวเรียบร้อยแล้ว กรุณารอสักครู่ค่ะ') }}
+          {{ locale === 'zh' ? '厨房已收到订单，请稍候' : (locale === 'en' ? 'Sent to the kitchen. Please relax.' : 'ส่งเข้าครัวแล้ว กรุณารอสักครู่ค่ะ') }}
         </p>
 
         <!-- Live Step Tracker -->
-        <div class="w-full bg-muted/40 p-3 rounded-2xl my-3 border border-border/40 flex items-center justify-between text-[11px] font-bold text-muted-foreground">
-          <div class="flex items-center gap-1 text-emerald-600 font-black">
-            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
-            <span>1. ส่งเข้าครัวแล้ว</span>
-          </div>
+        <div v-if="liveStatus === 'cancelled'" class="w-full bg-rose-50 text-rose-700 p-3 rounded-2xl my-3 border border-rose-200 text-xs font-bold">
+          {{ locale === 'zh' ? '订单已被商家取消' : (locale === 'en' ? 'This order was cancelled by the shop' : 'ร้านยกเลิกออเดอร์นี้') }}
+        </div>
+        <div v-else class="w-full bg-muted/40 p-3 rounded-2xl my-3 border border-border/40 flex items-center justify-between text-[11px] font-bold text-muted-foreground">
+          <div :class="statusStep >= 1 ? 'text-emerald-600 font-black' : ''">1. {{ locale === 'en' ? 'Received' : (locale === 'zh' ? '已发送' : 'รอร้านรับออเดอร์') }}</div>
           <span>→</span>
-          <div>2. กำลังปรุง</div>
+          <div :class="statusStep >= 2 ? 'text-emerald-600 font-black' : ''">2. {{ locale === 'en' ? 'Cooking' : (locale === 'zh' ? '制作中' : 'กำลังปรุง') }}</div>
           <span>→</span>
-          <div>3. พร้อมเสิร์ฟ</div>
+          <div :class="statusStep >= 3 ? 'text-emerald-600 font-black' : ''">3. {{ locale === 'en' ? 'Served' : (locale === 'zh' ? '已上菜' : 'เสิร์ฟแล้ว') }}</div>
         </div>
 
         <div class="px-4 py-1.5 rounded-2xl font-black text-xs border" :style="{ backgroundColor: palette.primaryLight, color: palette.primary, borderColor: palette.primaryBorder }">
-          📍 {{ locale === 'zh' ? '用餐 / 桌号' : (locale === 'en' ? 'Dining / Table' : 'สถานที่ / โต๊ะ') }}: <span class="font-black text-sm ml-1">{{ finalAssignedTable || tableNo || 'สั่งกลับบ้าน' }}</span>
+          📍 {{ locale === 'zh' ? '用餐 / 桌号' : (locale === 'en' ? 'Dining / Table' : 'สถานที่ / โต๊ะ') }}: <span class="font-black text-sm ml-1">{{ submittedOrderData?.table || finalAssignedTable || tableNo || 'สั่งกลับบ้าน' }}</span>
         </div>
 
         <!-- Receipt Box -->
         <div class="w-full bg-muted/20 border border-border/50 rounded-2xl p-3.5 my-3 text-left shadow-xs space-y-2 overflow-y-auto max-h-[30vh]">
-          <div v-for="(item, idx) in cart" :key="idx" class="flex justify-between items-start border-b border-border/30 last:border-0 pb-1.5 text-xs">
+          <div v-for="(item, idx) in (submittedOrderData?.items || [])" :key="idx" class="flex justify-between items-start border-b border-border/30 last:border-0 pb-1.5 text-xs">
             <div>
               <div class="font-bold text-foreground">{{ item.quantity }}x {{ getItemName(item.menuItem) }}</div>
               <div v-if="item.addonNames?.length" class="text-[10px] text-muted-foreground">
@@ -1668,14 +1798,14 @@ const getCategoryEmoji = (name: string) => {
           </div>
           <div class="pt-2 border-t border-border/60 flex justify-between items-center font-black text-sm text-foreground">
             <span>Total:</span>
-            <span class="text-base" :style="{ color: palette.primary }">{{ formatPrice(cartTotal) }}</span>
+            <span class="text-base" :style="{ color: palette.primary }">{{ formatPrice(submittedOrderData?.total || 0) }}</span>
           </div>
         </div>
 
         <!-- Actions -->
         <div class="w-full space-y-2">
           <button 
-            @click="orderSuccess = false; cart = []" 
+            @click="orderSuccess = false" 
             class="w-full py-3 font-black text-xs rounded-xl shadow-md transition-colors"
             :style="{ backgroundColor: palette.primary, color: palette.primaryContrast }"
           >

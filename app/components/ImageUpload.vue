@@ -33,22 +33,35 @@ const handleUpload = async (event: any) => {
   uploading.value = true
   
   try {
-    // Upload to Supabase Storage
+    // Upload to Supabase Storage (with automatic fallback to chiimenu-images if target bucket is missing)
     const fileExt = file.name.split('.').pop()
-    const fileName = `${props.path}-${Date.now()}.${fileExt}` // add timestamp to avoid caching issues
+    const cleanPath = (props.path || 'uploads/image').replace(/^undefined\//, 'store/')
+    const fileName = `${cleanPath}-${Date.now()}.${fileExt}`
     
-    const { data, error } = await client.storage
-      .from(props.bucket)
+    let activeBucket = props.bucket || 'chiimenu-images'
+    let { error } = await client.storage
+      .from(activeBucket)
       .upload(fileName, file, {
         cacheControl: '3600',
         upsert: false
       })
       
+    if (error && activeBucket !== 'chiimenu-images') {
+      activeBucket = 'chiimenu-images'
+      const retryRes = await client.storage
+        .from(activeBucket)
+        .upload(fileName, file, {
+          cacheControl: '3600',
+          upsert: false
+        })
+      error = retryRes.error
+    }
+
     if (error) throw error
     
     // Get Public URL
     const { data: { publicUrl } } = client.storage
-      .from(props.bucket)
+      .from(activeBucket)
       .getPublicUrl(fileName)
       
     emit('update:modelValue', publicUrl)

@@ -753,10 +753,10 @@ const packages = computed(() => {
           <table class="w-full text-sm text-left">
             <thead class="text-[11px] text-muted-foreground uppercase bg-muted/30 border-b font-semibold tracking-wider">
               <tr>
-                <th scope="col" class="px-6 py-3.5">{{ $t('billing_receipt_col_date') }}</th>
+                <th scope="col" class="px-6 py-3.5">{{ $t('billing_col_receipt') }}</th>
                 <th scope="col" class="px-6 py-3.5">{{ $t('billing_receipt_col_pkg') }}</th>
                 <th scope="col" class="px-6 py-3.5">{{ $t('billing_receipt_col_amount') }}</th>
-                <th scope="col" class="px-6 py-3.5">{{ $t('billing_receipt_col_status') }}</th>
+                <th scope="col" class="px-6 py-3.5">{{ $t('billing_receipt_col_date') }}</th>
                 <th scope="col" class="px-6 py-3.5 text-right">{{ $t('billing_receipt_col_action') }}</th>
               </tr>
             </thead>

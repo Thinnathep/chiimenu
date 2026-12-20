@@ -32,6 +32,7 @@ const isUserDropdownOpen = ref(false)
 const isCollapsed = ref(false)
 
 const { store, isAdmin, loading, fetchStore, clearStore } = useCurrentStore()
+const { openSettings: openCookieSettings } = useCookieConsent()
 
 // ── Order Notification & PWA ────────────────────────────────────────────────
 const {
@@ -79,9 +80,30 @@ const daysRemaining = computed(() => {
   return Math.ceil((trialEnd - now) / (1000 * 60 * 60 * 24))
 })
 
+const GRACE_PERIOD_MS = 3 * 24 * 60 * 60 * 1000 // 3 days (72 hours)
+
+// In Grace Period: plan expired, but within 72 hrs grace buffer
+const isInGracePeriod = computed(() => {
+  if (!store.value?.trial_ends_at) return false
+  const end = new Date(store.value.trial_ends_at).getTime()
+  const now = Date.now()
+  return now >= end && now < (end + GRACE_PERIOD_MS)
+})
+
+// Grace Period hours remaining
+const graceHoursRemaining = computed(() => {
+  if (!store.value?.trial_ends_at) return 0
+  const end = new Date(store.value.trial_ends_at).getTime()
+  const graceEnd = end + GRACE_PERIOD_MS
+  const diff = graceEnd - Date.now()
+  return Math.max(0, Math.ceil(diff / (1000 * 60 * 60)))
+})
+
+// Fully locked: plan expired AND 3-day grace period exceeded
 const isTrialExpired = computed(() => {
   if (!store.value?.trial_ends_at) return false
-  return new Date(store.value.trial_ends_at).getTime() < Date.now()
+  const end = new Date(store.value.trial_ends_at).getTime()
+  return (end + GRACE_PERIOD_MS) < Date.now()
 })
 
 const logout = async () => {
@@ -116,7 +138,7 @@ const handleLocaleChange = (e: Event) => {
 </script>
 
 <template>
-  <div class="flex h-screen overflow-hidden bg-muted/20 select-none">
+  <div class="flex h-screen overflow-hidden bg-muted/20">
     
     <!-- DESKTOP SIDEBAR (Collapsible & Persistent) -->
     <aside 
@@ -331,10 +353,10 @@ const handleLocaleChange = (e: Event) => {
       >
         <div v-if="!isCollapsed" class="flex items-center justify-between text-[11px]">
           <span class="font-bold text-foreground truncate">ChiiMenu</span>
-          <span class="px-2 py-0.5 rounded-full bg-primary/10 text-primary font-mono font-bold text-[10px]">v1.1</span>
+          <span class="px-2 py-0.5 rounded-full bg-primary/10 text-primary font-mono font-bold text-[10px]">v1.2</span>
         </div>
         <span v-else class="px-1.5 py-0.5 rounded-md bg-primary/10 text-primary font-mono font-bold text-[9px] inline-block">
-          v1.1
+          v1.2
         </span>
       </div>
     </aside>
@@ -409,13 +431,13 @@ const handleLocaleChange = (e: Event) => {
       <Transition enter-active-class="transition ease-out duration-300" enter-from-class="-translate-y-full opacity-0" enter-to-class="translate-y-0 opacity-100" leave-active-class="transition ease-in duration-200" leave-from-class="translate-y-0 opacity-100" leave-to-class="-translate-y-full opacity-0">
         <div
           v-if="showInstallBanner"
-          class="bg-gradient-to-r from-primary to-rose-600 text-white px-4 py-3 flex items-center justify-between gap-3 shrink-0"
+          class="bg-gradient-to-r from-primary to-rose-600 text-white px-4 py-2.5 flex items-center justify-between gap-3 shrink-0"
         >
-          <div class="flex items-center gap-3">
-            <Smartphone class="w-5 h-5 shrink-0" />
+          <div class="flex items-center gap-2.5">
+            <Smartphone class="w-4 h-4 shrink-0" />
             <div>
-              <p class="text-xs font-bold">ติดตั้ง ChiiMenu บนมือถือ</p>
-              <p class="text-[11px] text-white/80">ลงแอปเพื่อรับออเดอร์แบบ offline และแจ้งเตือนเมื่อหน้าจอล็อก</p>
+              <p class="text-xs font-bold">ติดตั้งแอป ChiiMenu บนหน้าจอหลัก</p>
+              <p class="text-[11px] text-white/85">กดเข้าใช้งานได้ทันที รับแจ้งเตือนออเดอร์ไวขึ้น</p>
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0">
@@ -439,31 +461,56 @@ const handleLocaleChange = (e: Event) => {
           </div>
           
           <!-- Trial Expired Lock Screen -->
-          <div v-else-if="isTrialExpired && !isBillingPage" class="max-w-2xl mx-auto bg-card rounded-3xl shadow-lg border-2 overflow-hidden text-center mt-10" :class="!store?.has_used_first_time_promo ? 'border-rose-300' : 'border-red-200'">
-            <div :class="!store?.has_used_first_time_promo ? 'bg-gradient-to-r from-rose-500 to-pink-600 text-white p-8' : 'bg-red-500 text-white p-6'">
-              <div v-if="!store?.has_used_first_time_promo" class="inline-block bg-white text-rose-600 font-bold px-3 py-1 rounded-full text-sm mb-4 shadow-sm">🔥 สิทธิพิเศษเฉพาะคุณ</div>
-              <h2 class="font-black" :class="!store?.has_used_first_time_promo ? 'text-4xl mb-2' : 'text-3xl'">
-                {{ !store?.has_used_first_time_promo ? 'สิทธิ์ทดลองใช้งานหมดแล้ว' : 'สิทธิ์ใช้งานระบบของคุณหมดแล้ว' }}
+          <div v-else-if="isTrialExpired && !isBillingPage" class="max-w-xl mx-auto bg-card rounded-3xl shadow-lg border-2 overflow-hidden text-center mt-8" :class="!store?.has_used_first_time_promo ? 'border-rose-300' : 'border-red-200'">
+            <div :class="!store?.has_used_first_time_promo ? 'bg-gradient-to-r from-rose-500 to-pink-600 text-white p-6 sm:p-8' : 'bg-red-500 text-white p-6'">
+              <div v-if="!store?.has_used_first_time_promo" class="inline-block bg-white text-rose-600 font-bold px-3 py-1 rounded-full text-xs sm:text-sm mb-3 shadow-sm">🔥 สิทธิพิเศษต่ออายุครั้งแรก ลด 50%</div>
+              <h2 class="font-black text-2xl sm:text-3xl">
+                {{ !store?.has_used_first_time_promo ? 'สิทธิ์ทดลองใช้ครบกำหนดแล้ว' : 'แพ็กเกจร้านค้าหมดอายุแล้ว' }}
               </h2>
-              <p class="mt-2 text-white/90 text-lg" v-if="!store?.has_used_first_time_promo">
-                ต่ออายุวันนี้ <span class="font-bold underline decoration-2 underline-offset-4">รับส่วนลดทันที 50%</span> 
-                <br>เพื่อใช้งานระบบจัดการและรับออเดอร์ได้อย่างต่อเนื่อง
+              <p class="mt-2 text-white/90 text-sm sm:text-base" v-if="!store?.has_used_first_time_promo">
+                สแกน PromptPay ต่ออายุอัตโนมัติใน 3 วินาที เปิดรับออเดอร์ต่อได้ทันที
               </p>
-              <p class="mt-2 text-red-100" v-else>
-                กรุณาต่ออายุแพ็กเกจเพื่อกลับมาใช้งานระบบจัดการและเมนูร้านค้าอีกครั้ง
+              <p class="mt-2 text-red-100 text-sm" v-else>
+                ต่ออายุอัตโนมัติผ่าน PromptPay QR เพื่อเปิดรับออเดอร์ต่อเนื่องทันที
               </p>
             </div>
 
-            <div class="p-8">
-              <NuxtLink to="/merchant/billing" class="inline-flex items-center justify-center gap-2 w-full py-4 bg-primary text-primary-foreground font-bold text-lg rounded-2xl shadow-md hover:bg-primary/90 transition-all cursor-pointer">
-                <span>เลือกแพ็กเกจและต่ออายุ</span>
+            <div class="p-6 sm:p-8">
+              <NuxtLink to="/merchant/billing" class="inline-flex items-center justify-center gap-2 w-full py-3.5 bg-primary text-primary-foreground font-bold text-base sm:text-lg rounded-2xl shadow-md hover:bg-primary/90 transition-all cursor-pointer">
+                <span>เลือกแพ็กเกจ & ต่ออายุทันที</span>
                 <span class="text-xl">→</span>
               </NuxtLink>
             </div>
           </div>
 
-          <!-- Normal Page Content Slot -->
-          <slot v-else />
+          <!-- Normal Page Content Area -->
+          <div v-else class="space-y-4">
+            <!-- Grace Period Warning Banner (Active during 72-hour grace period) -->
+            <div 
+              v-if="isInGracePeriod && !isBillingPage" 
+              class="p-3.5 sm:p-4 rounded-2xl bg-amber-500/10 border-2 border-amber-500/30 text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs"
+            >
+              <div class="flex items-center gap-3">
+                <span class="text-xl sm:text-2xl">⏳</span>
+                <div>
+                  <p class="font-bold text-xs sm:text-sm">
+                    อยู่ในระยะผ่อนผัน (เหลือ {{ graceHoursRemaining }} ชม.) — ลูกค้ายังสแกนสั่งได้ปกติ
+                  </p>
+                  <p class="text-[11px] sm:text-xs text-amber-800/80 dark:text-amber-300/80">
+                    ต่ออายุผ่าน PromptPay อัตโนมัติเพื่อไม่ให้หน้าร้านสะดุด
+                  </p>
+                </div>
+              </div>
+              <NuxtLink 
+                to="/merchant/billing" 
+                class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all shrink-0 text-center"
+              >
+                ต่ออายุทันที →
+              </NuxtLink>
+            </div>
+
+            <slot />
+          </div>
 
           <!-- App System Footer (Clean, Responsive, Support & Privacy Links) -->
           <footer class="mt-16 pt-6 pb-4 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
@@ -480,6 +527,14 @@ const handleLocaleChange = (e: Event) => {
               <NuxtLink to="/merchant/billing" class="hover:text-primary transition-colors">{{ $t('nav_billing') }}</NuxtLink>
               <span>•</span>
               <NuxtLink to="/privacy" class="hover:text-primary transition-colors">นโยบายความเป็นส่วนตัว</NuxtLink>
+              <span>•</span>
+              <button
+                type="button"
+                @click="openCookieSettings"
+                class="hover:text-primary transition-colors cursor-pointer font-medium"
+              >
+                ตั้งค่าคุกกี้
+              </button>
               <span>•</span>
               <a 
                 href="https://line.me/R/ti/p/@819wgrsj" 

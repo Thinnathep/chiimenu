@@ -412,7 +412,7 @@ const submitForm = async () => {
               </span>
             </label>
             <span v-if="form.is_spicy" class="text-xs font-semibold text-rose-600">
-              ระดับ {{ form.spicy_level }} / 5
+              ระดับ {{ form.spicy_level || 1 }} / 4
             </span>
           </div>
 
@@ -421,7 +421,7 @@ const submitForm = async () => {
               v-model="form.spicy_level" 
               type="range" 
               min="1" 
-              max="5" 
+              max="4" 
               step="1" 
               class="w-full max-w-xs accent-rose-600"
             />

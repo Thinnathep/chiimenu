@@ -238,7 +238,7 @@ const submitForm = async () => {
                 <label for="slug" class="block text-sm font-medium text-foreground">{{ $t('store_slug_label') }} <span class="text-destructive">*</span></label>
                 <div class="mt-1 flex rounded-md shadow-sm">
                   <span class="inline-flex items-center rounded-l-md border border-r-0 border-input bg-muted px-3 text-muted-foreground sm:text-sm">
-                    chiimenu.com/
+                    chiimenu.com/m/
                   </span>
                   <input 
                     :value="form.slug"

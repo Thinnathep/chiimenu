@@ -90,9 +90,17 @@ export const useFontSize = () => {
     return idx > 0
   })
 
+  const cycleLevel = () => {
+    const currentIndex = FONT_LEVELS.findIndex(f => f.key === currentLevel.value)
+    const nextIndex = (currentIndex + 1) % FONT_LEVELS.length
+    const nextKey = FONT_LEVELS[nextIndex]?.key || 'md'
+    setLevel(nextKey)
+  }
+
   return {
     levels: FONT_LEVELS,
     currentLevel,
+    fontSizeLevel: currentLevel,
     currentScaleInfo,
     isDefault,
     canIncrease,
@@ -101,6 +109,7 @@ export const useFontSize = () => {
     setLevel,
     increase,
     decrease,
-    reset
+    reset,
+    toggleFontSize: cycleLevel
   }
 }
